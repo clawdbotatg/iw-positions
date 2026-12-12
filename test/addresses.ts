@@ -29,6 +29,16 @@ for (const c of chains()) {
     const before = await c.client.getCode({ address: s.npm, blockNumber: BigInt(s.from - 1) }).catch(() => "old state not kept");
     await r(s.npm, "factory").then(v => (code && code !== "0x" && (!before || before === "0x") ? ok(c.name, `${s.protocol} positions, first block ${s.from}`, v) : no(c.name, `${s.protocol} ${s.npm}: first block ${s.from} is wrong`, `${String(code).slice(0, 20)} / ${String(before).slice(0, 20)}`)), e => no(c.name, `${s.protocol} positions ${s.npm}`, e));
   }
+  if (c.maker) {
+    const m = c.maker;
+    const mk = parseAbi(["function proxies(address) view returns (address)", "function vat() view returns (address)", "function cdpi() view returns (uint256)", "function getCdpsAsc(address, address) view returns (uint256[], address[], bytes32[])", "function gem(bytes32) view returns (address)", "function live() view returns (uint256)"]);
+    const q = (address: `0x${string}`, functionName: any, args: any[] = []) => c.client.readContract({ address, abi: mk, functionName, args } as any);
+    const ETH_A = "0x4554482d41000000000000000000000000000000000000000000000000000000";
+    await Promise.all([q(m.proxyRegistry, "proxies", [m.dai]), q(m.manager, "vat"), q(m.getCdps, "getCdpsAsc", [m.manager, m.dai]), q(m.vat, "live"), q(m.ilkRegistry, "gem", [ETH_A])]).then(
+      v => (String(v[1]).toLowerCase() === m.vat.toLowerCase() && String(v[4]).toLowerCase() === c.wrapped.toLowerCase() ? ok(c.name, "Maker (registry, manager, vat, collateral list)", v[1]) : no(c.name, "Maker: the manager's vat or ETH-A's coin is not what the file says", v)),
+      e => no(c.name, "Maker", e),
+    );
+  }
   if (c.uniV3) {
     await r(c.uniV3.npm, "factory").then(v => (String(v).toLowerCase() === c.uniV3!.factory.toLowerCase() ? ok(c.name, "Uniswap v3 positions", v) : no(c.name, "Uniswap v3: the positions contract names another factory", v)), e => no(c.name, "Uniswap v3 positions", e));
     await r(c.uniV3.factory, "feeAmountTickSpacing", [3000]).then(v => ok(c.name, "Uniswap v3 factory", v), e => no(c.name, "Uniswap v3 factory", e));
