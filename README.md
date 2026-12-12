@@ -25,7 +25,8 @@ Node 22.18 or newer.
     RPC_URL_1=http://127.0.0.1:8545 npm start
 
 One `RPC_URL_<chainId>` for each network you have a node for (1, 8453, 42161, 10). It listens on
-`http://127.0.0.1:4200` (`POSITIONS_PORT`).
+`http://127.0.0.1:4200` (`POSITIONS_PORT`). Beside an iw-indexer (`INDEXER_URL`), it also uses the nodes set in
+Instant Wallet's Settings, which the indexer keeps.
 
     GET /positions?address=0x…          { positions: [...], failed?: [...] }
     GET /positions?address=0x…&fresh=1  ask again now (answers are kept a minute)

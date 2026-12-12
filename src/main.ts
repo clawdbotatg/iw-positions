@@ -37,8 +37,30 @@ globalThis.fetch = (async (input: any, init?: any) => {
   return realFetch(input, init);
 }) as typeof fetch;
 
-const cs = chains();
-if (!cs.length) console.error(`No networks: set RPC_URL_<chainId>=<your node> (it knows ${NETWORKS.join(", ")}). See README.md.`);
+let cs = chains();
+if (!cs.length) console.error(`No networks yet: set RPC_URL_<chainId>=<your node> (it knows ${NETWORKS.join(", ")}). See README.md.`);
+
+// Beside an iw-indexer (INDEXER_URL): the nodes set in Instant Wallet's Settings are kept by the indexer (GET /node),
+// and win over RPC_URL_<chainId>, as there. Asked at the start and every 30 s; a change is taken up at once.
+let nodesWere = "";
+async function followIndexer() {
+  const j = await realFetch(`${process.env.INDEXER_URL}/node`, { signal: AbortSignal.timeout(3000) })
+    .then(r => (r.ok ? r.json() : null))
+    .catch(() => null);
+  if (!j?.nodes) return;
+  const now = JSON.stringify(j.nodes);
+  if (now === nodesWere) return;
+  nodesWere = now;
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const [id, url] of Object.entries(j.nodes as Record<string, string>)) env[`RPC_URL_${id}`] = url;
+  cs = chains(env);
+  cache.clear();
+  console.log(`networks: ${cs.map(c => c.name).join(", ") || "none"}`);
+}
+if (process.env.INDEXER_URL) {
+  followIndexer();
+  setInterval(followIndexer, 30_000);
+}
 
 const cache = new Map<string, { at: number; v: { positions: Position[]; failed: string[] } }>();
 const asking = new Map<string, Promise<{ positions: Position[]; failed: string[] }>>();
