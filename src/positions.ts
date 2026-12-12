@@ -2,12 +2,13 @@ import { aave } from "./aave.ts";
 import type { ChainCfg } from "./chains.ts";
 import { compound } from "./compound.ts";
 import { morpho } from "./morpho.ts";
+import { slipstream } from "./slipstream.ts";
 import type { Position } from "./types.ts";
 import { shape } from "./types.ts";
 import { univ3 } from "./univ3.ts";
 
 type A = `0x${string}`;
-const READERS = { aave, compound, morpho, univ3 };
+const READERS = { aave, compound, morpho, univ3, slipstream };
 
 /**
  * A wallet's positions on the networks given: every reader on every network at once. One that fails is named in

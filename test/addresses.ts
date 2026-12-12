@@ -24,6 +24,11 @@ for (const c of chains()) {
     await r(c.morpho.blue, "owner").then(v => ok(c.name, "Morpho Blue owner", v), e => no(c.name, `Morpho Blue ${c.morpho!.blue}`, e));
     for (const f of c.morpho.factories) await r(f, "isMetaMorpho", [c.usdc]).then(v => ok(c.name, "MetaMorpho factory", v), e => no(c.name, `MetaMorpho factory ${f}`, e));
   }
+  for (const s of c.slipstream ?? []) {
+    const code = await c.client.getCode({ address: s.npm, blockNumber: BigInt(s.from) }).catch(() => "old state not kept");
+    const before = await c.client.getCode({ address: s.npm, blockNumber: BigInt(s.from - 1) }).catch(() => "old state not kept");
+    await r(s.npm, "factory").then(v => (code && code !== "0x" && (!before || before === "0x") ? ok(c.name, `${s.protocol} positions, first block ${s.from}`, v) : no(c.name, `${s.protocol} ${s.npm}: first block ${s.from} is wrong`, `${String(code).slice(0, 20)} / ${String(before).slice(0, 20)}`)), e => no(c.name, `${s.protocol} positions ${s.npm}`, e));
+  }
   if (c.uniV3) {
     await r(c.uniV3.npm, "factory").then(v => (String(v).toLowerCase() === c.uniV3!.factory.toLowerCase() ? ok(c.name, "Uniswap v3 positions", v) : no(c.name, "Uniswap v3: the positions contract names another factory", v)), e => no(c.name, "Uniswap v3 positions", e));
     await r(c.uniV3.factory, "feeAmountTickSpacing", [3000]).then(v => ok(c.name, "Uniswap v3 factory", v), e => no(c.name, "Uniswap v3 factory", e));

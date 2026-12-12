@@ -11,7 +11,7 @@ import { positions } from "../src/positions.ts";
 
 const here = (f: string) => new URL(f, import.meta.url);
 const ZERION: Record<string, number> = { ethereum: 1, base: 8453, arbitrum: 42161, optimism: 10 };
-const OURS = new Set(["Aave V3", "Spark", "Compound V3", "Morpho", "Uniswap V3"]);
+const OURS = new Set(["Aave V3", "Spark", "Compound V3", "Morpho", "Uniswap V3", "Aero", "Aerodrome V3", "Velodrome V3"]);
 // Zerion calls a Morpho market position "Morpho Blue" on some networks and "Morpho" on others: one name here
 const fam = (p: string) => (p === "Morpho Blue" ? "Morpho" : p);
 const verbose = process.argv.includes("-v");
@@ -64,8 +64,11 @@ function zerionSums(j: any) {
 }
 
 const $ = (v: number) => `$${v.toLocaleString("en-US", { maximumFractionDigits: 0 })}`.padStart(12);
-let agree = 0, differ = 0, failedWallets = 0;
-const per = new Map<string, { agree: number; differ: number }>();
+let agree = 0, differ = 0, stale = 0, failedWallets = 0;
+// Zerion reads a wallet now and then: a line whose rows it last read over a day ago (or gives no date for) is not a
+// fair check of ours, and is counted apart
+const dayAgo = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+const per = new Map<string, { agree: number; differ: number; stale: number }>();
 const missed = new Map<string, { n: number; usd: number }>();
 let covered = 0, all = 0;
 for (const w of wallets) {
@@ -101,14 +104,15 @@ for (const w of wallets) {
     const a = ours.get(k)?.usd ?? 0, b = z.get(k)?.usd ?? 0;
     const ok = Math.abs(a - b) <= Math.max(2, 0.02 * Math.max(Math.abs(a), Math.abs(b)));
     const proto = k.slice(k.indexOf(" ") + 1);
-    const t = per.get(proto) ?? { agree: 0, differ: 0 };
-    ok ? (agree++, t.agree++) : (differ++, t.differ++);
+    const t = per.get(proto) ?? { agree: 0, differ: 0, stale: 0 };
+    const old = !ok && !!z.get(k) && (z.get(k)!.old < dayAgo || z.get(k)!.old.startsWith("1970"));
+    ok ? (agree++, t.agree++) : old ? (stale++, t.stale++) : (differ++, t.differ++);
     per.set(proto, t);
-    if (!ok || verbose) console.log(`${w.label.slice(0, 26).padEnd(26)} ${ok ? "ok    " : "DIFFER"} ${k.padEnd(20)} ours ${$(a)} (${ours.get(k)?.n ?? 0})  Zerion ${$(b)} (${z.get(k)?.n ?? 0})${!ok && z.get(k) ? `  Zerion's oldest row: ${z.get(k)!.old.startsWith("1970") ? "no date" : z.get(k)!.old}` : ""}`);
+    if (!ok || verbose) console.log(`${w.label.slice(0, 26).padEnd(26)} ${ok ? "ok    " : old ? "old   " : "DIFFER"} ${k.padEnd(20)} ours ${$(a)} (${ours.get(k)?.n ?? 0})  Zerion ${$(b)} (${z.get(k)?.n ?? 0})${!ok && z.get(k) ? `  Zerion's oldest row: ${z.get(k)!.old.startsWith("1970") ? "no date" : z.get(k)!.old}` : ""}`);
   }
 }
-console.log(`\n${wallets.length} wallets on ${cs.map(c => c.name).join(", ")}: ${agree} lines agree, ${differ} differ${failedWallets ? `, ${failedWallets} wallets with a failure` : ""}`);
-for (const [p, t] of per) console.log(`  ${p.padEnd(14)} ${t.agree} agree, ${t.differ} differ`);
+console.log(`\n${wallets.length} wallets on ${cs.map(c => c.name).join(", ")}: ${agree} lines agree, ${differ} differ, ${stale} more differ where Zerion's rows are over a day old${failedWallets ? `, ${failedWallets} wallets with a failure` : ""}`);
+for (const [p, t] of per) console.log(`  ${p.padEnd(14)} ${t.agree} agree, ${t.differ} differ, ${t.stale} Zerion old`);
 console.log(`Of what Zerion shows on these wallets (${$(all).trim()}), the protocols we read hold ${$(covered).trim()} (${all ? Math.round((100 * covered) / all) : 0}%). Not read:`);
 for (const [p, m] of [...missed].sort((a, b) => b[1].usd - a[1].usd).slice(0, 15)) console.log(`  ${p.padEnd(22)} ${String(m.n).padStart(4)} positions ${$(m.usd)}`);
 process.exit(differ || failedWallets ? 1 : 0);

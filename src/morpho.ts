@@ -1,7 +1,7 @@
-import { pad, parseAbi, toEventSelector } from "viem";
-import { type ChainCfg, logs } from "./chains.ts";
+import { parseAbi } from "viem";
+import type { ChainCfg } from "./chains.ts";
+import { history } from "./history.ts";
 import { prices } from "./price.ts";
-import { keep, seen } from "./state.ts";
 import { meta, units } from "./tokens.ts";
 import type { Found, Part } from "./types.ts";
 
@@ -9,17 +9,13 @@ import type { Found, Part } from "./types.ts";
  * Morpho: its vaults (MetaMorpho) and its markets (Morpho Blue).
  *
  * Neither can be listed for a wallet by asking the contracts, so its history is searched, once, then only the new
- * blocks (src/state.ts):
+ * blocks (src/history.ts):
  *   markets: Morpho Blue's Supply, SupplyCollateral and Borrow events made for this wallet
  *   vaults:  every Deposit (ERC-4626) made for this wallet, on any contract; kept if Morpho's factory says the
  *            contract is one of its vaults. (A vault share it was only sent, never deposited for, is not found.)
  * Then the live numbers: its shares of each, turned into coins.
  */
 type A = `0x${string}`;
-const SUPPLY = toEventSelector("Supply(bytes32,address,address,uint256,uint256)");
-const COLLATERAL = toEventSelector("SupplyCollateral(bytes32,address,address,uint256)");
-const BORROW = toEventSelector("Borrow(bytes32,address,address,address,uint256,uint256)");
-const DEPOSIT = toEventSelector("Deposit(address,address,uint256,uint256)");
 const abi = parseAbi([
   "function isMetaMorpho(address) view returns (bool)",
   "function balanceOf(address) view returns (uint256)",
@@ -31,36 +27,17 @@ const abi = parseAbi([
   "function idToMarketParams(bytes32) view returns (address loanToken, address collateralToken, address oracle, address irm, uint256 lltv)",
   "function price() view returns (uint256)",
 ]);
-const running = new Map<string, Promise<{ markets: string[]; vaults: string[] }>>();
-
-function search(c: ChainCfg, wallet: A) {
-  const k = `${c.id}:${wallet.toLowerCase()}`;
-  let p = running.get(k);
-  if (!p)
-    running.set(
-      k,
-      (p = (async () => {
-        const m = c.morpho!;
-        const was = seen(k);
-        const head = await c.client.getBlockNumber();
-        const from = BigInt(Math.max(was.to + 1, m.from));
-        if (from > head) return was;
-        const me = pad(wallet).toLowerCase();
-        const [a, b, d] = await Promise.all([
-          logs(c, { address: m.blue, topics: [[SUPPLY, COLLATERAL], null, null, me] }, from, head),
-          logs(c, { address: m.blue, topics: [BORROW, null, me] }, from, head),
-          logs(c, { topics: [DEPOSIT, null, me] }, from, head),
-        ]);
-        const markets = new Set([...was.markets, ...[...a, ...b].map(l => l.topics[1])]);
-        const cands = [...new Set(d.map(l => l.address.toLowerCase() as A))].filter(v => !was.vaults.includes(v));
-        const is = await c.client.multicall({ contracts: cands.flatMap(v => m.factories.map(address => ({ address, abi, functionName: "isMetaMorpho", args: [v] }) as const)) });
-        const vaults = new Set([...was.vaults, ...cands.filter((_, i) => m.factories.some((_, f) => is[i * m.factories.length + f].result === true))]);
-        const now = { to: Number(head), markets: [...markets], vaults: [...vaults] };
-        keep(k, now);
-        return now;
-      })().finally(() => running.delete(k))),
-    );
-  return p;
+/** Its markets, and the vaults of Morpho's it deposited into (the factory says which contracts are its vaults). */
+const isVault = new Map<string, boolean>();
+async function search(c: ChainCfg, wallet: A) {
+  const m = c.morpho!;
+  const h = await history(c, wallet);
+  const cands = (h["vault"] ?? []).filter(v => !isVault.has(`${c.id}:${v}`)) as A[];
+  if (cands.length) {
+    const is = await c.client.multicall({ contracts: cands.flatMap(v => m.factories.map(address => ({ address, abi, functionName: "isMetaMorpho", args: [v] }) as const)), allowFailure: false });
+    cands.forEach((v, i) => isVault.set(`${c.id}:${v}`, m.factories.some((_, f) => is[i * m.factories.length + f] === true)));
+  }
+  return { markets: h["morpho.market"] ?? [], vaults: (h["vault"] ?? []).filter(v => isVault.get(`${c.id}:${v}`)) };
 }
 
 export async function morpho(c: ChainCfg, wallet: A): Promise<Found[]> {
