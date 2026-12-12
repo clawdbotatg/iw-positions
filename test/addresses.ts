@@ -11,6 +11,7 @@ const abi = parseAbi([
   "function owner() view returns (address)",
   "function isMetaMorpho(address) view returns (bool)",
   "function factory() view returns (address)",
+  "function nonfungiblePositionManager() view returns (address)",
   "function feeAmountTickSpacing(uint24) view returns (int24)",
 ]);
 let bad = 0;
@@ -38,6 +39,11 @@ for (const c of chains()) {
       v => (String(v[1]).toLowerCase() === m.vat.toLowerCase() && String(v[4]).toLowerCase() === c.wrapped.toLowerCase() ? ok(c.name, "Maker (registry, manager, vat, collateral list)", v[1]) : no(c.name, "Maker: the manager's vat or ETH-A's coin is not what the file says", v)),
       e => no(c.name, "Maker", e),
     );
+  }
+  if (c.pancakeV3) {
+    const p = c.pancakeV3;
+    await r(p.npm, "factory").then(v => (String(v).toLowerCase() === p.factory.toLowerCase() ? ok(c.name, "PancakeSwap v3 positions", v) : no(c.name, "PancakeSwap v3: the positions contract names another factory", v)), e => no(c.name, "PancakeSwap v3 positions", e));
+    await r(p.chef, "nonfungiblePositionManager").then(v => (String(v).toLowerCase() === p.npm.toLowerCase() ? ok(c.name, "PancakeSwap v3 farm", v) : no(c.name, "PancakeSwap v3: the farm names another positions contract", v)), e => no(c.name, "PancakeSwap v3 farm", e));
   }
   if (c.uniV3) {
     await r(c.uniV3.npm, "factory").then(v => (String(v).toLowerCase() === c.uniV3!.factory.toLowerCase() ? ok(c.name, "Uniswap v3 positions", v) : no(c.name, "Uniswap v3: the positions contract names another factory", v)), e => no(c.name, "Uniswap v3 positions", e));

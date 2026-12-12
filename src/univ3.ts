@@ -17,7 +17,9 @@ const abi = parseAbi([
   "function positions(uint256) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256, uint256, uint128 tokensOwed0, uint128 tokensOwed1)",
   "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max)) returns (uint256 amount0, uint256 amount1)",
   "function getPool(address, address, uint24) view returns (address)",
-  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16, uint16, uint16, uint8, bool)",
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick)", // the first two only: what follows differs in PancakeSwap's
+  "function pendingCake(uint256) view returns (uint256)",
+  "function CAKE() view returns (address)",
 ]);
 const MAX128 = 2n ** 128n - 1n;
 const Q96 = 2n ** 96n;
@@ -48,37 +50,49 @@ export function amounts(liquidity: bigint, sqrtP: bigint, lower: number, upper: 
   return [amt0(sqrtP, b), amt1(a, sqrtP)];
 }
 
-export async function univ3(c: ChainCfg, wallet: A): Promise<Found[]> {
-  const u = c.uniV3;
-  if (!u) return [];
-  const n = Number(await c.client.readContract({ address: u.npm, abi, functionName: "balanceOf", args: [wallet] }));
-  if (!n) return [];
+export const univ3 = async (c: ChainCfg, wallet: A): Promise<Found[]> =>
+  c.uniV3 ? read(c, c.uniV3, wallet, "Uniswap V3", "uniswap-v3", id => `https://app.uniswap.org/positions/v3/${c.name.toLowerCase()}/${id}`) : [];
+
+/** PancakeSwap v3 is Uniswap v3's code. An NFT put to farm sits in the farm ("chef"), which keeps a list by owner and pays CAKE. */
+export const pancakeV3 = async (c: ChainCfg, wallet: A): Promise<Found[]> =>
+  c.pancakeV3 ? read(c, c.pancakeV3, wallet, "PancakeSwap V3", "pancakeswap-v3", id => `https://pancakeswap.finance/liquidity/${id}`) : [];
+
+async function read(c: ChainCfg, u: { npm: A; factory: A; chef?: A }, wallet: A, protocol: string, slug: string, url: (id: bigint) => string): Promise<Found[]> {
+  // where the wallet's NFTs are kept: the positions contract, and the farm
+  const keepers = [u.npm, ...(u.chef ? [u.chef] : [])];
+  const counts = await Promise.all(keepers.map(async address => Number(await c.client.readContract({ address, abi, functionName: "balanceOf", args: [wallet] }))));
   // the newest ones: a wallet's last NFTs are the ones still open
-  const idx = Array.from({ length: Math.min(n, MAX_NFTS) }, (_, i) => BigInt(n - 1 - i));
-  const ids = await c.client.multicall({ contracts: idx.map(i => ({ address: u.npm, abi, functionName: "tokenOfOwnerByIndex", args: [wallet, i] }) as const), allowFailure: false });
+  const held = keepers.flatMap((keeper, k) => Array.from({ length: Math.min(counts[k], MAX_NFTS) }, (_, i) => ({ keeper, i: BigInt(counts[k] - 1 - i) })));
+  if (!held.length) return [];
+  const ids = await c.client.multicall({ contracts: held.map(h => ({ address: h.keeper, abi, functionName: "tokenOfOwnerByIndex", args: [wallet, h.i] }) as const), allowFailure: false });
   const pos = await c.client.multicall({ contracts: ids.map(id => ({ address: u.npm, abi, functionName: "positions", args: [id] }) as const), allowFailure: false });
   const open = ids
-    .map((id, i) => ({ id, token0: pos[i][2], token1: pos[i][3], fee: pos[i][4], lower: pos[i][5], upper: pos[i][6], liquidity: pos[i][7], owed0: pos[i][10], owed1: pos[i][11] }))
+    .map((id, i) => ({ id, keeper: held[i].keeper, token0: pos[i][2], token1: pos[i][3], fee: pos[i][4], lower: pos[i][5], upper: pos[i][6], liquidity: pos[i][7], owed0: pos[i][10], owed1: pos[i][11] }))
     .filter(p => p.liquidity > 0n || p.owed0 > 0n || p.owed1 > 0n);
   if (!open.length) return [];
-  const [pools, fees] = await Promise.all([
+  const farmed = open.filter(p => p.keeper !== u.npm);
+  const [pools, fees, cake, earned] = await Promise.all([
     c.client.multicall({ contracts: open.map(p => ({ address: u.factory, abi, functionName: "getPool", args: [p.token0, p.token1, p.fee] }) as const), allowFailure: false }),
-    // the fees waiting: what collecting would pay out now, asked as the wallet. A refusal: what the contract has written down
+    // the fees waiting: what collecting would pay out now, asked as the wallet of whoever keeps the NFT (the farm
+    // collects for its owner). A refusal: what the contract has written down
     Promise.all(
       open.map(p =>
         c.client
-          .simulateContract({ address: u.npm, abi, functionName: "collect", args: [{ tokenId: p.id, recipient: wallet, amount0Max: MAX128, amount1Max: MAX128 }], account: wallet })
+          .simulateContract({ address: p.keeper, abi, functionName: "collect", args: [{ tokenId: p.id, recipient: wallet, amount0Max: MAX128, amount1Max: MAX128 }], account: wallet })
           .then(r => r.result as readonly [bigint, bigint], () => [p.owed0, p.owed1] as const),
       ),
     ),
+    farmed.length ? c.client.readContract({ address: u.chef!, abi, functionName: "CAKE" }) : undefined,
+    c.client.multicall({ contracts: farmed.map(p => ({ address: u.chef!, abi, functionName: "pendingCake", args: [p.id] }) as const) }),
   ]);
+  const cakeOf = new Map(farmed.map((p, i) => [p.id, earned[i].status === "success" ? (earned[i].result as bigint) : 0n]));
   const slots = await c.client.multicall({ contracts: pools.map(address => ({ address, abi, functionName: "slot0" }) as const) });
-  const toks = [...new Set(open.flatMap(p => [p.token0, p.token1]))];
+  const toks = [...new Set([...open.flatMap(p => [p.token0, p.token1]), ...(cake ? [cake] : [])])];
   const [mt, px] = await Promise.all([meta(c, toks), prices(c, toks)]);
   const out: Found[] = [];
   open.forEach((p, i) => {
     const s = slots[i];
-    const m0 = mt.get(p.token0.toLowerCase()), m1 = mt.get(p.token1.toLowerCase());
+    const m0 = mt.get(p.token0.toLowerCase()), m1 = mt.get(p.token1.toLowerCase()), mc = cake && mt.get(cake.toLowerCase());
     if (s.status !== "success" || !m0 || !m1) return;
     // a coin with no price counts for nothing here too: its own pool's price is what a spam pool fakes
     const [a0, a1] = p.liquidity > 0n ? amounts(p.liquidity, (s.result as any)[0] as bigint, p.lower, p.upper) : [0n, 0n];
@@ -88,13 +102,19 @@ export async function univ3(c: ChainCfg, wallet: A): Promise<Found[]> {
       return [{ type, token, symbol: t.symbol, amount, usd: amount * (px.get(token.toLowerCase()) ?? 0) }];
     };
     out.push({
-      id: `uniswap-v3:${c.id}:${p.id}`,
+      id: `${slug}:${c.id}:${p.id}`,
       chainId: c.id,
       name: `${m0.symbol}/${m1.symbol} Pool ${p.fee / 10000}% #${p.id}`,
-      protocol: "Uniswap V3",
-      parts: [...part("deposit", p.token0, m0, a0), ...part("deposit", p.token1, m1, a1), ...part("reward", p.token0, m0, fees[i][0]), ...part("reward", p.token1, m1, fees[i][1])],
+      protocol,
+      parts: [
+        ...part("deposit", p.token0, m0, a0),
+        ...part("deposit", p.token1, m1, a1),
+        ...part("reward", p.token0, m0, fees[i][0]),
+        ...part("reward", p.token1, m1, fees[i][1]),
+        ...(cake && mc ? part("reward", cake, mc, cakeOf.get(p.id) ?? 0n) : []),
+      ],
       receipts: [],
-      url: `https://app.uniswap.org/positions/v3/${c.name.toLowerCase()}/${p.id}`,
+      url: url(p.id),
     });
   });
   return out;

@@ -46,6 +46,11 @@
       "npm": "0xC36442b4a4522E871399CD717aBDD847Ab11FE88",
       "factory": "0x1F98431c8aD98523631AE4a59f267346ea31F984"
     },
+    "pancakeV3": {
+      "npm": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",
+      "factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
+      "chef": "0x556B9306565093C855AEA9AE92A594704c2Cd59e"
+    },
     "slipstream": [
       {
         "protocol": "Aero",
@@ -91,6 +96,11 @@
     "uniV3": {
       "npm": "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1",
       "factory": "0x33128a8fC17869897dcE68Ed026d694621f6FDfD"
+    },
+    "pancakeV3": {
+      "npm": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",
+      "factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
+      "chef": "0xC6A2Db661D5a5690172d8eB0a7DEA2d3008665A3"
     },
     "slipstream": [
       {
@@ -146,6 +156,11 @@
     "uniV3": {
       "npm": "0xC36442b4a4522E871399CD717aBDD847Ab11FE88",
       "factory": "0x1F98431c8aD98523631AE4a59f267346ea31F984"
+    },
+    "pancakeV3": {
+      "npm": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",
+      "factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
+      "chef": "0x5e09ACf80C0296740eC5d6F643005a4ef8DaA694"
     },
     "slipstream": [
       {

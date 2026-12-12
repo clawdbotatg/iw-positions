@@ -18,6 +18,7 @@ export type ChainCfg = {
   comets?: A[];
   morpho?: { blue: A; factories: A[]; from: number };
   uniV3?: { npm: A; factory: A };
+  pancakeV3?: { npm: A; factory: A; chef: A }; // Uniswap v3's code; an NFT that is farming sits in "chef"
   rpc: string;
   client: PublicClient;
   wild: PublicClient; // for contracts nobody has vetted: see chains()
