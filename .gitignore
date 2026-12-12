@@ -1,0 +1,6 @@
+node_modules
+*.db*
+state.json
+.env*
+test/zerion/
+test/tmp/

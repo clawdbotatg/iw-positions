@@ -1,0 +1,20 @@
+{
+  "name": "iw-positions",
+  "version": "0.1.0",
+  "description": "A wallet's DeFi positions (Aave, Spark, Compound, Morpho, Uniswap v3) from your own Ethereum node. No Zerion, no API keys.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "check": "tsc --noEmit",
+    "test": "node test/compare.ts"
+  },
+  "dependencies": {
+    "viem": "^2.57.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5.9.3"
+  }
+}
