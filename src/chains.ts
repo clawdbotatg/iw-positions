@@ -19,6 +19,7 @@ export type ChainCfg = {
   morpho?: { blue: A; factories: A[]; from: number };
   uniV3?: { npm: A; factory: A };
   pancakeV3?: { npm: A; factory: A; chef: A }; // Uniswap v3's code; an NFT that is farming sits in "chef"
+  uniV4?: { poolManager: A; stateView: A; from: number }; // for prices: see src/price.ts
   interfold?: { registry: A; from: number; url: string; escrow?: A; vote?: string }; // node bonds: see src/interfold.ts
   rpc: string;
   client: PublicClient;

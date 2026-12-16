@@ -1,5 +1,5 @@
-import { parseAbi } from "viem";
-import type { ChainCfg } from "./chains.ts";
+import { keccak256, parseAbi, toHex } from "viem";
+import { logs, type ChainCfg } from "./chains.ts";
 import { meta } from "./tokens.ts";
 
 /**
@@ -94,6 +94,60 @@ export async function prices(c: ChainCfg, tokens: A[]): Promise<Map<string, numb
     for (const [t, b] of best) if (b.v > 0 && Number.isFinite(b.v)) got(t, b.v);
     todo = todo.filter(t => !out.has(t));
   }
+  // 4. its deepest Uniswap v4 pool against ETH, the wrapped coin or USDC. v4 has no "which pool" call: its pools
+  //    are the Initialize events that name the coin, searched once and then only in new blocks.
+  if (c.uniV4 && todo.length) {
+    const u = c.uniV4;
+    const ETH = "0x0000000000000000000000000000000000000000" as A;
+    const w = c.wrapped.toLowerCase() as A, usdc = c.usdc.toLowerCase() as A;
+    const wp = out.get(w) ?? (await prices(c, [w])).get(w);
+    const qp = new Map<string, number>([[usdc, 1], ...(wp ? ([[w, wp], [ETH, wp]] as [string, number][]) : [])]);
+    const asks = todo.filter(t => !qp.has(t));
+    const head = await c.client.getBlockNumber();
+    const pad = (t: string) => `0x${t.slice(2).padStart(64, "0")}`;
+    const fresh = asks.filter(t => !v4pools.has(`${c.id}:${t}`));
+    const stale = asks.filter(t => v4pools.has(`${c.id}:${t}`));
+    for (const [list, from] of [[fresh, BigInt(u.from)], [stale, v4to.get(c.id) ?? BigInt(u.from)]] as const) {
+      if (!list.length || from > head) continue;
+      for (const t of list) if (!v4pools.has(`${c.id}:${t}`)) v4pools.set(`${c.id}:${t}`, []);
+      for (const side of [2, 3]) {
+        const topics: (string | string[] | null)[] = [V4_INIT, null, null, null];
+        topics[side] = list.map(pad);
+        for (const l of await logs(c, { address: u.poolManager, topics }, from, head)) {
+          const c0 = `0x${l.topics[2].slice(26)}` as A, c1 = `0x${l.topics[3].slice(26)}` as A;
+          const t = side === 2 ? c0 : c1, q = side === 2 ? c1 : c0;
+          if (qp.has(q) || q === ETH || q === w || q === usdc) v4pools.get(`${c.id}:${t}`)!.push({ id: l.topics[1] as A, q, first: side === 2 });
+        }
+      }
+    }
+    v4to.set(c.id, head + 1n);
+    const live = asks.flatMap(t => (v4pools.get(`${c.id}:${t}`) ?? []).filter(p => qp.has(p.q)).map(p => ({ t, ...p })));
+    const m = await meta(c, [...asks, w, usdc]);
+    const st = await c.client.multicall({
+      contracts: live.flatMap(x => [{ address: u.stateView, abi: v4, functionName: "getSlot0", args: [x.id] }, { address: u.stateView, abi: v4, functionName: "getLiquidity", args: [x.id] }] as const),
+    });
+    const best = new Map<A, { depth: number; v: number }>();
+    live.forEach((x, i) => {
+      const s = st[i * 2], l = st[i * 2 + 1];
+      const mt = m.get(x.t), qd = x.q === ETH ? 18 : m.get(x.q)?.decimals;
+      if (s.status !== "success" || l.status !== "success" || !mt || qd === undefined) return;
+      const sq = Number((s.result as any)[0]) / 2 ** 96, L = Number(l.result);
+      if (!(sq > 0) || !(L > 0)) return;
+      // what the pool has of the quote coin at this price, in dollars; and the coin's price in the quote coin
+      const depth = ((x.first ? L * sq : L / sq) / 10 ** qd) * qp.get(x.q)!;
+      const p10 = sq * sq * 10 ** ((x.first ? mt.decimals : qd) - (x.first ? qd : mt.decimals));
+      const v = (x.first ? p10 : 1 / p10) * qp.get(x.q)!;
+      if (depth >= MIN_DEPTH && (!best.has(x.t) || best.get(x.t)!.depth < depth)) best.set(x.t, { depth, v });
+    });
+    for (const [t, b] of best) if (b.v > 0 && Number.isFinite(b.v)) got(t, b.v);
+    todo = todo.filter(t => !out.has(t));
+  }
   for (const t of todo) cache.set(`${c.id}:${t}`, { at: Date.now(), v: undefined });
   return out;
 }
+
+const V4_INIT = keccak256(toHex("Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)"));
+const v4 = parseAbi(["function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)", "function getLiquidity(bytes32) view returns (uint128)"]);
+// a coin's v4 pools against a coin we can price ("first": the coin is the pool's first), and how far the search got
+const v4pools = new Map<string, { id: A; q: A; first: boolean }[]>();
+const v4to = new Map<number, bigint>();
