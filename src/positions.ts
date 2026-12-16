@@ -9,9 +9,10 @@ import { slipstream } from "./slipstream.ts";
 import type { Position } from "./types.ts";
 import { shape } from "./types.ts";
 import { pancakeV3, univ3 } from "./univ3.ts";
+import { interfold } from "./interfold.ts";
 
 type A = `0x${string}`;
-const READERS = { aave, compound, morpho, univ3, pancakeV3, slipstream, maker, held };
+const READERS = { aave, compound, morpho, univ3, pancakeV3, slipstream, maker, interfold, held };
 
 /**
  * A wallet's positions on the networks given: every reader on every network at once, for the wallet and for each
