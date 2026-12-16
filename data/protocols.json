@@ -54,7 +54,9 @@
     "interfold": {
       "registry": "0x0ec90465095C21830BEcED07e032809A2Bd2915F",
       "from": 25786382,
-      "url": "https://theinterfold.com"
+      "url": "https://theinterfold.com",
+      "escrow": "0x71360F335e4Ec9c010e29bA7171bc62c9B4c1F12",
+      "vote": "https://governance.theinterfold.com/plugins/lock/"
     },
     "slipstream": [
       {

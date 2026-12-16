@@ -29,8 +29,36 @@ const BOND_OWNER_SET = keccak256(toHex("BondOwnerSet(address,address)"));
 const known = new Map<string, { to: bigint; ops: Set<A> }>();
 
 export async function interfold(c: ChainCfg, wallet: A): Promise<Found[]> {
-  const f = c.interfold;
-  if (!f) return [];
+  if (!c.interfold) return [];
+  return (await Promise.all([bonds(c, wallet), locks(c, wallet)])).flat();
+}
+
+/**
+ * FOLD locked to vote (an Aragon vote escrow): each lock is an NFT, and the escrow lists a wallet's. One row a
+ * lock. FOLD that is still vesting is not here: it sits in the wallet as plain FOLD, and the wallet's own token
+ * list counts it.
+ */
+const escrow = parseAbi(["function token() view returns (address)", "function ownedTokens(address) view returns (uint256[])", "function locked(uint256) view returns ((uint256 amount, uint256 start))"]);
+async function locks(c: ChainCfg, wallet: A): Promise<Found[]> {
+  const f = c.interfold!;
+  if (!f.escrow) return [];
+  const ids = await c.client.readContract({ address: f.escrow, abi: escrow, functionName: "ownedTokens", args: [wallet] });
+  if (!ids.length) return [];
+  const [token, held] = await Promise.all([
+    c.client.readContract({ address: f.escrow, abi: escrow, functionName: "token" }),
+    c.client.multicall({ contracts: ids.map(id => ({ address: f.escrow!, abi: escrow, functionName: "locked", args: [id] }) as const), allowFailure: false }),
+  ]);
+  const [mt, px] = await Promise.all([meta(c, [token]), prices(c, [token])]);
+  const m = mt.get(token.toLowerCase());
+  if (!m) return [];
+  return ids.flatMap((id, i) => {
+    const amount = units(held[i].amount, m.decimals);
+    return amount > 0 ? [{ id: `interfold-lock:${c.id}:${id}`, chainId: c.id, name: `Locked ${m.symbol} #${id}`, protocol: "Interfold", parts: [{ type: "staked" as const, token, symbol: m.symbol, amount, usd: amount * (px.get(token.toLowerCase()) ?? 0) }], receipts: [], url: f.vote ?? f.url }] : [];
+  });
+}
+
+async function bonds(c: ChainCfg, wallet: A): Promise<Found[]> {
+  const f = c.interfold!;
   const k = `${c.id}:${wallet.toLowerCase()}`;
   const total = await c.client.readContract({ address: f.registry, abi, functionName: "totalBonded", args: [wallet] });
   if (total === 0n && !known.get(k)?.ops.size) return [];
