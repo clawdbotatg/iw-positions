@@ -11,7 +11,7 @@ import { positions } from "../src/positions.ts";
 
 const here = (f: string) => new URL(f, import.meta.url);
 const ZERION: Record<string, number> = { ethereum: 1, base: 8453, arbitrum: 42161, optimism: 10 };
-const OURS = new Set(["Aave V3", "Spark", "Compound V3", "Morpho", "Uniswap V3", "PancakeSwap V3", "Aero", "Aerodrome V3", "Velodrome V3"]);
+const OURS = new Set(["Aave V3", "Spark", "Compound V3", "Morpho", "Uniswap V3", "PancakeSwap V3", "Uniswap V4", "Aave V4", "Aero", "Aerodrome V3", "Velodrome V3"]);
 // Zerion calls a Morpho market position "Morpho Blue" on some networks and "Morpho" on others: one name here
 const fam = (p: string) => (p === "Morpho Blue" ? "Morpho" : p);
 const verbose = process.argv.includes("-v");

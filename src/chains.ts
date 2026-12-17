@@ -15,11 +15,12 @@ export type ChainCfg = {
   usdc: A;
   wrapped: A;
   aave?: AaveMarket[];
+  aaveV4?: { hubs: A[]; url: string }; // see src/aavev4.ts
   comets?: A[];
   morpho?: { blue: A; factories: A[]; from: number };
   uniV3?: { npm: A; factory: A };
   pancakeV3?: { npm: A; factory: A; chef: A }; // Uniswap v3's code; an NFT that is farming sits in "chef"
-  uniV4?: { poolManager: A; stateView: A; from: number }; // for prices: see src/price.ts
+  uniV4?: { poolManager: A; stateView: A; posm?: A; from: number }; // prices (src/price.ts); posm: its positions contract (src/univ4.ts)
   interfold?: { registry: A; from: number; url: string; escrow?: A; vote?: string }; // node bonds: see src/interfold.ts
   rpc: string;
   client: PublicClient;

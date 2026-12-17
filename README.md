@@ -13,9 +13,17 @@ Made for [Instant Wallet](https://github.com/clawdbotatg/instant-wallet): it giv
 | Compound V3 | the same four | each market: lent, collateral, borrowed |
 | Morpho vaults, Morpho Blue markets | the same four | the wallet's history is searched once for its markets and vaults, then only new blocks |
 | Uniswap V3 pool positions | the same four | the NFTs it holds: the two coins at the pool's price, and the fees waiting |
+| Uniswap V4 pool positions | the same four | the NFTs ever sent to it that it still owns; fees from the pool's own fee count |
+| PancakeSwap V3 | Ethereum, Base, Arbitrum | as Uniswap V3, plus the NFTs it has farming |
+| Aerodrome, Velodrome (Slipstream) | the same four | the NFTs it holds, and the ones every gauge holds for it |
+| Aave V4 | Ethereum | every reserve of every spoke the hubs list: supplied and owed |
+| Maker vaults | Ethereum | its vaults, and those of its DSProxy |
+| Interfold | Ethereum | node bonds and locked FOLD |
+| Any token it holds that is a share of something | the same four | every token ever sent to it, kept when the token itself proves what it is worth |
 
-Not read yet: Aerodrome and Velodrome, Uniswap V4, Aave V2 and V4, Curve, PancakeSwap, staking (stETH, cbETH and
-rETH are coins: the indexer shows them), and a Uniswap position held for the wallet by another contract.
+Positions in a contract whose `owner()` is the wallet (a DSProxy, an app's position manager) are read too.
+
+Not read yet: Aave V2, Curve, Fluid, Pendle, deposits that give no token (Aztec, EigenLayer).
 
 ## Run it
 
@@ -48,15 +56,17 @@ is worth what its market's oracle says. A coin with no price counts for nothing.
 
 ## Tested against Zerion
 
-`test/compare.ts` reads the 91 wallets in `test/wallets.json` (well-known people and active traders) both ways and
-compares the dollars for each network and protocol. On 2026-12-12, on the protocols above:
+`test/score.ts` reads the 91 wallets in `test/wallets.json` (well-known people and active traders) both ways: how
+many of the dollars Zerion shows do we find, coin by coin, whatever the protocol is called?
 
-- 47 lines agree (within 2% or $2), 11 differ.
-- 6 of the 11: Zerion's rows were days old. Aave's own total for the wallet, asked of a public node, matched ours.
-- 4: Uniswap positions held by another contract for the wallet. We don't read those.
-- 1: a coin whose only pool is too thin for a price.
+On 2026-12-16: **91%** ($5.12M of $5.61M). 19 of the 47 wallets with $100 or more are at 90% or better; the small
+ones miss on old and rare protocols (Aave V2, Bancor, Hedgey and the like).
 
-These protocols hold 28% of the dollars Zerion shows on those wallets. Most of the rest is Aerodrome.
+Zerion is not the truth. It keeps a rebalancer's closed pool positions for weeks: $5.8M of its rows on these
+wallets are gone on the chain (the NFT burned or empty, the gauge holding nothing, the Morpho deposit taken out).
+The score leaves out only what the chain itself says is gone; what cannot be asked counts as a miss.
+
+`test/compare.ts` compares the dollars for each network and protocol, line by line.
 
     source test/env.sh          # needs ALCHEMY_API_KEY, or set RPC_URL_… yourself
     node test/addresses.ts      # every address in data/protocols.json, checked on the chain

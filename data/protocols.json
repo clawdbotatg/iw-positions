@@ -27,6 +27,10 @@
         "url": "https://app.spark.fi"
       }
     ],
+    "aaveV4": {
+      "hubs": ["0xCca852Bc40e560adC3b1Cc58CA5b55638ce826c9", "0x943827DCA022D0F354a8a8c332dA1e5Eb9f9F931"],
+      "url": "https://app.aave.com"
+    },
     "comets": [
       "0xc3d688B66703497DAA19211EEdff47f25384cdc3",
       "0xA17581A9E3356d9A858b789D68B4d866e593aE94",
@@ -54,6 +58,7 @@
     "uniV4": {
       "poolManager": "0x000000000004444c5dc75cB358380D2e3dE08A90",
       "stateView": "0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227",
+      "posm": "0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e",
       "from": 21688329
     },
     "interfold": {
@@ -113,6 +118,12 @@
       "npm": "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364",
       "factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
       "chef": "0xC6A2Db661D5a5690172d8eB0a7DEA2d3008665A3"
+    },
+    "uniV4": {
+      "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+      "stateView": "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
+      "posm": "0x7C5f5A4bBd8fD63184577525326123B519429bDc",
+      "from": 25350988
     },
     "slipstream": [
       {
@@ -174,6 +185,12 @@
       "factory": "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865",
       "chef": "0x5e09ACf80C0296740eC5d6F643005a4ef8DaA694"
     },
+    "uniV4": {
+      "poolManager": "0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32",
+      "stateView": "0x76Fd297e2D437cd7f76d50F01AfE6160f86e9990",
+      "posm": "0xd88F38F930b7952f2DB2432Cb002E7abbF3dD869",
+      "from": 297842872
+    },
     "slipstream": [
       {
         "protocol": "Aero",
@@ -209,6 +226,12 @@
     "uniV3": {
       "npm": "0xC36442b4a4522E871399CD717aBDD847Ab11FE88",
       "factory": "0x1F98431c8aD98523631AE4a59f267346ea31F984"
+    },
+    "uniV4": {
+      "poolManager": "0x9a13F98Cb987694C9F086b1F5eB990EeA8264Ec3",
+      "stateView": "0xc18a3169788F4F75A170290584ECA6395C75Ecdb",
+      "posm": "0x3C3Ea4B57a46241e54610e5f022E5c45859A1017",
+      "from": 130947675
     },
     "slipstream": [
       {

@@ -92,7 +92,7 @@ createServer(async (req, res) => {
     }
     if (u.pathname === "/status")
       return json(res, 200, {
-        networks: cs.map(c => ({ id: c.id, name: c.name, reads: [...new Set((c.aave ?? []).map(m => m.name)), ...(c.comets?.length ? ["Compound V3"] : []), ...(c.morpho ? ["Morpho", "Morpho Blue"] : []), ...(c.uniV3 ? ["Uniswap V3"] : []), ...(c.pancakeV3 ? ["PancakeSwap V3"] : [])] })),
+        networks: cs.map(c => ({ id: c.id, name: c.name, reads: [...new Set((c.aave ?? []).map(m => m.name)), ...(c.comets?.length ? ["Compound V3"] : []), ...(c.morpho ? ["Morpho", "Morpho Blue"] : []), ...(c.uniV3 ? ["Uniswap V3"] : []), ...(c.pancakeV3 ? ["PancakeSwap V3"] : []), ...(c.uniV4?.posm ? ["Uniswap V4"] : []), ...(c.aaveV4 ? ["Aave V4"] : [])] })),
         known: NETWORKS,
       });
     json(res, 404, { error: "not found" });
