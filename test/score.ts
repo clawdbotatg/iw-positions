@@ -5,11 +5,12 @@
 // token where we name the coin inside it: its sVVV is our VVV). Each of ours is used once.
 // The score is found dollars over Zerion's dollars, for each wallet and in all. Zerion's answers are kept in
 // test/zerion/ (delete a file to ask again). The biggest rows not found are listed: that is the work list.
-// Zerion is not the truth: it keeps rows for positions that are gone. A row proven gone on the chain goes in
-// test/zerion-wrong.json (by wallet and Zerion's row id) and is left out.
+// Zerion is not the truth: it keeps rows for positions that are gone. A pool position the chain says is gone is
+// left out (see gone() below); any other row proven gone goes in test/zerion-wrong.json (by wallet and row id).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { getAddress } from "viem";
+import { getAddress, parseAbi } from "viem";
 import { chains } from "../src/chains.ts";
+import { history } from "../src/history.ts";
 import { positions } from "../src/positions.ts";
 
 const here = (f: string) => new URL(f, import.meta.url);
@@ -41,7 +42,61 @@ const $ = (v: number) => `$${Math.abs(v).toLocaleString("en-US", { maximumFracti
 type Miss = { usd: number; wallet: string; chain: number; protocol: string; name: string; coin: string; amount: number; when: string; pool: string };
 const misses: Miss[] = [];
 const perProtocol = new Map<string, { found: number; all: number }>();
-let foundAll = 0, all = 0, good = 0, counted = 0, failed = 0;
+let foundAll = 0, all = 0, good = 0, counted = 0, failed = 0, stale = 0;
+
+// Is a row we did not find a position that is gone? Only the chain's own word counts, and only these two:
+//   a pool position with a number (#123): on every positions contract of that protocol the NFT is burned, empty,
+//     or neither the wallet's nor staked by the wallet
+//   a staked pool position: the gauge lists what it holds for the wallet, and we have a row for every one of them,
+//     so a row beyond those is one the wallet has unstaked (Zerion keeps a rebalancer's old positions for weeks)
+// Anything that cannot be asked is not proof: the row stays a miss.
+const proof = parseAbi([
+  "function ownerOf(uint256) view returns (address)",
+  "function positions(uint256) view returns (uint96, address, address, address, int24, int24, int24, uint128 liquidity, uint256, uint256, uint128, uint128)",
+  "function stakedValues(address) view returns (uint256[])",
+  "function stakedContains(address, uint256) view returns (bool)",
+  "function position(bytes32, address) view returns (uint256 supplyShares, uint128 borrowShares, uint128 collateral)",
+]);
+const asked = new Map<string, Promise<boolean | string[]>>();
+function gone(wallet: `0x${string}`, r: { chain: number; protocol: string; name: string; pool: string; type: string }, ours: Set<string>): Promise<boolean | string[]> {
+  const c = cs.find(c => c.id === r.chain)!;
+  const id = /#(\d+)/.exec(r.name)?.[1];
+  const k = `${wallet}:${r.chain}:${r.protocol}:${id ?? r.pool}:${id ? "" : r.type}`;
+  const hit = asked.get(k);
+  if (hit) return hit;
+  const p = (async () => {
+    if (id) {
+      const npms = [...(c.slipstream ?? []).filter(s => s.protocol === r.protocol).map(s => s.npm), ...(r.protocol === "Uniswap V3" && c.uniV3 ? [c.uniV3.npm] : [])];
+      if (!npms.length) return false;
+      for (const address of npms) {
+        const owner = await c.client.readContract({ address, abi: proof, functionName: "ownerOf", args: [BigInt(id)] }).catch(e => (/revert/i.test(String(e?.message)) ? null : undefined));
+        if (owner === undefined) return false; // could not ask
+        if (owner === null) continue; // burned
+        const pos = await c.client.readContract({ address, abi: proof, functionName: "positions", args: [BigInt(id)] }).catch(() => null);
+        if (!pos) return false;
+        if (pos[7] === 0n) continue; // empty
+        if (owner.toLowerCase() === wallet.toLowerCase()) return false;
+        const staked = await c.client.readContract({ address: owner, abi: proof, functionName: "stakedContains", args: [wallet, BigInt(id)] }).catch(() => null);
+        if (staked !== false) return false;
+      }
+      return true;
+    }
+    if (r.type === "staked" && /^0x[0-9a-f]{40}$/i.test(r.pool) && (c.slipstream ?? []).some(s => s.protocol === r.protocol)) {
+      const ids = await c.client.readContract({ address: r.pool as `0x${string}`, abi: proof, functionName: "stakedValues", args: [wallet] }).catch(() => null);
+      return !!ids && ids.every(i => ours.has(`${r.chain}:${i}`)) && (ids.length ? ids.map(i => `${r.chain}:${i}`) : true);
+    }
+    if (r.protocol === "Morpho Blue" && c.morpho) {
+      // every market the wallet ever used is in its history (Morpho's own events): none of them holds anything of
+      // the wallet's that we do not show, so the row is a deposit or loan since taken out
+      const markets = ((await history(c, wallet))["morpho.market"] ?? []) as `0x${string}`[];
+      const pos = await c.client.multicall({ contracts: markets.map(m => ({ address: c.morpho!.blue, abi: proof, functionName: "position", args: [m, wallet] }) as const) }).catch(() => null);
+      return !!pos && pos.every((p, i) => p.status === "success" && (ours.has(`${r.chain}:${markets[i]}`) || (p.result as readonly bigint[]).every(v => v < 10n ** 12n)));
+    }
+    return false;
+  })();
+  asked.set(k, p);
+  return p;
+}
 for (const w of wallets) {
   let zj: any, o: Awaited<ReturnType<typeof positions>>;
   try {
@@ -53,21 +108,57 @@ for (const w of wallets) {
   }
   for (const f of o.failed) console.log(`${w.label.slice(0, 26).padEnd(26)} FAILED ${f}`);
   if (o.failed.length) failed++;
-  const parts = o.positions.flatMap(p => p.parts.map(x => ({ chain: p.chainId, token: x.token.toLowerCase(), sym: sym(x.symbol), amount: x.amount, receipts: p.receipts, used: false })));
+  const pidOf = (p: { chainId: number; id: string }) => `${p.chainId}:${p.id.replace(/@.*$/, "").split(":").pop()}`;
+  const parts = o.positions.flatMap(p => p.parts.map(x => ({ pid: pidOf(p), usd: Math.abs(x.usd), chain: p.chainId, token: x.token.toLowerCase(), sym: sym(x.symbol), amount: x.amount, receipts: p.receipts, used: false })));
   const rows = (zj.data ?? [])
     .map((x: any) => {
       const at = x.attributes ?? {}, chainName = x.relationships?.chain?.data?.id;
-      return { id: x.id as string, chain: ZERION[chainName], usd: Math.abs(Number(at.value) || 0), amount: Number(at.quantity?.float) || 0, sym: sym(at.fungible_info?.symbol || "?"), token: String(at.fungible_info?.implementations?.find((i: any) => i.chain_id === chainName)?.address || "").toLowerCase(), protocol: at.protocol || "?", name: at.name || "", when: String(at.updated_at || "").slice(0, 10), pool: at.pool_address || "", show: !!at.flags?.displayable };
+      return { id: x.id as string, chain: ZERION[chainName], usd: Math.abs(Number(at.value) || 0), amount: Number(at.quantity?.float) || 0, sym: sym(at.fungible_info?.symbol || "?"), token: String(at.fungible_info?.implementations?.find((i: any) => i.chain_id === chainName)?.address || "").toLowerCase(), protocol: at.protocol || "?", name: at.name || "", when: String(at.updated_at || "").slice(0, 10), pool: at.pool_address || "", type: String(at.position_type || ""), show: !!at.flags?.displayable };
     })
     .filter((r: any) => r.chain && mine.has(r.chain) && r.show && r.usd >= 1 && !wrong[w.address.toLowerCase()]?.includes(r.id))
     .sort((a: any, b: any) => b.usd - a.usd);
+  const ours = new Set(o.positions.map(pidOf));
+  const budgets = new Map<string, number>(); // a gauge's positions: our dollars in them not yet counted
   let found = 0, total = 0;
   for (const r of rows) {
+    const same = (p: (typeof parts)[number]) => p.chain === r.chain && (p.token === r.token || p.sym === r.sym || (r.token && p.receipts.includes(r.token)));
+    const num = /#(\d+)/.exec(r.name)?.[1];
+    // the same coin and amount; or the same numbered pool position (a pool's mix of its two coins moves by the hour,
+    // and Zerion's reading can be days old)
+    let hit = parts.find(p => !p.used && same(p) && Math.abs(p.amount - r.amount) <= 0.02 * Math.max(p.amount, r.amount));
+    if (!hit && num) hit = parts.find(p => !p.used && p.pid === `${r.chain}:${num}`);
+    if (hit) hit.used = true;
+    else {
+      const g = await gone(getAddress(w.address), r, ours);
+      if (g === true) {
+        stale += r.usd;
+        continue;
+      }
+      if (Array.isArray(g)) {
+        // staked pool positions carry no number on Zerion: the gauge's own list is all of them and we show each, so
+        // Zerion's rows there count as found up to the dollars we show, and the rest is positions since unstaked
+        const k = g.join();
+        if (!budgets.has(k)) {
+          const mine = parts.filter(p => !p.used && g.includes(p.pid));
+          budgets.set(k, mine.reduce((s, p) => s + p.usd, 0));
+          for (const p of mine) p.used = true;
+        }
+        const credit = Math.min(r.usd, budgets.get(k)!);
+        budgets.set(k, budgets.get(k)! - credit);
+        stale += r.usd - credit;
+        if (credit <= 0) continue;
+        total += credit;
+        found += credit;
+        const t = perProtocol.get(r.protocol) ?? { found: 0, all: 0 };
+        (t.all += credit), (t.found += credit);
+        perProtocol.set(r.protocol, t);
+        continue;
+      }
+    }
     total += r.usd;
-    const hit = parts.find(p => !p.used && p.chain === r.chain && (p.token === r.token || p.sym === r.sym || (r.token && p.receipts.includes(r.token))) && Math.abs(p.amount - r.amount) <= 0.02 * Math.max(p.amount, r.amount));
     const t = perProtocol.get(r.protocol) ?? { found: 0, all: 0 };
     t.all += r.usd;
-    if (hit) (hit.used = true), (found += r.usd), (t.found += r.usd);
+    if (hit) (found += r.usd), (t.found += r.usd);
     else misses.push({ usd: r.usd, wallet: w.label, chain: r.chain, protocol: r.protocol, name: r.name, coin: r.sym, amount: r.amount, when: r.when, pool: r.pool });
     perProtocol.set(r.protocol, t);
   }
@@ -81,6 +172,7 @@ for (const w of wallets) {
 }
 console.log(`\n${wallets.length} wallets (${file}) on ${cs.map(c => c.name).join(", ")}${failed ? `, ${failed} with a failure` : ""}`);
 console.log(`Found ${$(foundAll)} of the ${$(all)} Zerion shows: ${all ? Math.round((100 * foundAll) / all) : 0}%`);
+if (stale) console.log(`Left out: ${$(stale)} of Zerion rows the chain says are gone (burned, empty or unstaked pool positions)`);
 console.log(`${good} of the ${counted} wallets with $100 or more on Zerion are at 90% or better`);
 console.log("\nBy protocol, the most dollars not found:");
 for (const [p, t] of [...perProtocol].sort((a, b) => b[1].all - b[1].found - (a[1].all - a[1].found)).slice(0, 18)) if (t.all - t.found >= 1) console.log(`  ${p.padEnd(22)} found ${$(t.found).padStart(12)} of ${$(t.all).padStart(12)}`);
