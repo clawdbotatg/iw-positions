@@ -56,12 +56,17 @@ const proof = parseAbi([
   "function stakedValues(address) view returns (uint256[])",
   "function stakedContains(address, uint256) view returns (bool)",
   "function position(bytes32, address) view returns (uint256 supplyShares, uint128 borrowShares, uint128 collateral)",
+  "function getPoolDataProvider() view returns (address)",
+  "function getReserveTokensAddresses(address) view returns (address aToken, address stableDebt, address variableDebt)",
+  "function balanceOf(address) view returns (uint256)",
+  "function decimals() view returns (uint8)",
 ]);
-const asked = new Map<string, Promise<boolean | string[]>>();
-function gone(wallet: `0x${string}`, r: { chain: number; protocol: string; name: string; pool: string; type: string }, ours: Set<string>): Promise<boolean | string[]> {
+type Gone = boolean | string[] | { share: number };
+const asked = new Map<string, Promise<Gone>>();
+function gone(wallet: `0x${string}`, r: { chain: number; protocol: string; name: string; pool: string; type: string; token: string; amount: number }, ours: Set<string>): Promise<Gone> {
   const c = cs.find(c => c.id === r.chain)!;
   const id = /#(\d+)/.exec(r.name)?.[1];
-  const k = `${wallet}:${r.chain}:${r.protocol}:${id ?? r.pool}:${id ? "" : r.type}`;
+  const k = `${wallet}:${r.chain}:${r.protocol}:${id ?? r.pool}:${id ? "" : `${r.type}:${r.token}:${r.amount}`}`;
   const hit = asked.get(k);
   if (hit) return hit;
   const p = (async () => {
@@ -84,6 +89,27 @@ function gone(wallet: `0x${string}`, r: { chain: number; protocol: string; name:
     if (r.type === "staked" && /^0x[0-9a-f]{40}$/i.test(r.pool) && (c.slipstream ?? []).some(s => s.protocol === r.protocol)) {
       const ids = await c.client.readContract({ address: r.pool as `0x${string}`, abi: proof, functionName: "stakedValues", args: [wallet] }).catch(() => null);
       return !!ids && ids.every(i => ours.has(`${r.chain}:${i}`)) && (ids.length ? ids.map(i => `${r.chain}:${i}`) : true);
+    }
+    const markets = (c.aave ?? []).filter(m => m.name === r.protocol);
+    if (markets.length && /^0x[0-9a-f]{40}$/.test(r.token) && (r.type === "deposit" || r.type === "loan")) {
+      // Aave's own tokens say what the wallet has of this coin, in every market of that name: if that is not
+      // Zerion's amount, Zerion's row is an old reading. Returned: the share of the row that is still there.
+      let have = 0n, listed = false, decimals = 18;
+      for (const m of markets) {
+        const data = await c.client.readContract({ address: m.provider, abi: proof, functionName: "getPoolDataProvider" }).catch(() => null);
+        const t = data && (await c.client.readContract({ address: data, abi: proof, functionName: "getReserveTokensAddresses", args: [r.token as `0x${string}`] }).catch(() => null));
+        if (!t) return false;
+        if (/^0x0+$/.test(t[0])) continue;
+        listed = true;
+        for (const address of r.type === "deposit" ? [t[0]] : [t[1], t[2]].filter(a => !/^0x0+$/.test(a))) {
+          const [b, d] = await Promise.all([c.client.readContract({ address, abi: proof, functionName: "balanceOf", args: [wallet] }), c.client.readContract({ address, abi: proof, functionName: "decimals" })]).catch(() => [null, 18] as const);
+          if (b === null) return false;
+          (have += b), (decimals = Number(d));
+        }
+      }
+      if (!listed) return false;
+      const share = Number(have) / 10 ** decimals / r.amount;
+      return share > 0.98 && share < 1.02 ? false : share < 0.001 ? true : { share: Math.min(1, share) };
     }
     if (r.protocol === "Morpho Blue" && c.morpho) {
       // every market the wallet ever used is in its history (Morpho's own events): none of them holds anything of
@@ -132,6 +158,20 @@ for (const w of wallets) {
       const g = await gone(getAddress(w.address), r, ours);
       if (g === true) {
         stale += r.usd;
+        continue;
+      }
+      if (g && typeof g === "object" && !Array.isArray(g)) {
+        // Zerion's amount is an old reading: the part still there is found if we show that coin, the rest is gone
+        const now = r.usd * g.share;
+        stale += r.usd - now;
+        const mine = parts.find(p => !p.used && same(p));
+        if (mine) mine.used = true;
+        total += now;
+        const t = perProtocol.get(r.protocol) ?? { found: 0, all: 0 };
+        t.all += now;
+        if (mine) (found += now), (t.found += now);
+        else misses.push({ usd: now, wallet: w.label, chain: r.chain, protocol: r.protocol, name: r.name, coin: r.sym, amount: r.amount * g.share, when: r.when, pool: r.pool });
+        perProtocol.set(r.protocol, t);
         continue;
       }
       if (Array.isArray(g)) {
