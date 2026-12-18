@@ -12,9 +12,12 @@ import { pancakeV3, univ3 } from "./univ3.ts";
 import { interfold } from "./interfold.ts";
 import { univ4 } from "./univ4.ts";
 import { aaveV4 } from "./aavev4.ts";
+import { probe } from "./probe.ts";
+import { eigen } from "./eigen.ts";
+import { sky } from "./sky.ts";
 
 type A = `0x${string}`;
-const READERS = { aave, aaveV4, compound, morpho, univ3, univ4, pancakeV3, slipstream, maker, interfold, held };
+const READERS = { aave, aaveV4, compound, morpho, univ3, univ4, pancakeV3, slipstream, maker, interfold, eigen, sky, held, probe };
 
 /**
  * A wallet's positions on the networks given: every reader on every network at once, for the wallet and for each
@@ -45,9 +48,14 @@ export async function positions(cs: ChainCfg[], wallet: A): Promise<{ positions:
         ),
       );
       // a token one of the named readers has already counted (a Morpho vault share) is not counted again as "held"
+      // and a contract that answered the general questions (src/probe.ts) is not counted when anything else names it
       const all = each.flat();
-      const named = new Set(all.filter(p => !p.id.startsWith("held:")).flatMap(p => p.receipts));
-      return all.filter(p => !p.id.startsWith("held:") || !p.receipts.some(r => named.has(r)));
+      const named = new Set(all.filter(p => !p.id.startsWith("held:") && !p.id.startsWith("probe")).flatMap(p => p.receipts));
+      // nor when the token's own shape has spoken for it. A lock is the other way round: what it says is locked
+      // counts, and the wallet's balance of it (voting power, which runs down) does not.
+      const heldToo = new Set(all.filter(p => p.id.startsWith("held:")).flatMap(p => p.receipts));
+      const locks = new Set(all.filter(p => p.id.startsWith("probe-lock:")).flatMap(p => p.receipts));
+      return all.filter(p => (p.id.startsWith("held:") ? !p.receipts.some(r => named.has(r) || locks.has(r)) : p.id.startsWith("probe-lock:") ? !p.receipts.some(r => named.has(r)) : p.id.startsWith("probe:") ? !p.receipts.some(r => named.has(r) || heldToo.has(r)) : true));
     }),
   );
   return {

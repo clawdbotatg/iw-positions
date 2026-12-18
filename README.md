@@ -18,12 +18,26 @@ Made for [Instant Wallet](https://github.com/clawdbotatg/instant-wallet): it giv
 | Aerodrome, Velodrome (Slipstream) | the same four | the NFTs it holds, and the ones every gauge holds for it |
 | Aave V4 | Ethereum | every reserve of every spoke the hubs list: supplied and owed |
 | Maker vaults | Ethereum | its vaults, and those of its DSProxy |
-| Interfold | Ethereum | node bonds and locked FOLD |
-| Any token it holds that is a share of something | the same four | every token ever sent to it, kept when the token itself proves what it is worth |
+| Interfold | Ethereum | node bonds, locked FOLD, and locks on their way out |
+| EigenLayer | Ethereum | restaked coins and ETH, and withdrawals still waiting |
+| Sky staking | Ethereum | the SKY in each of the wallet's urns, what is borrowed against it, the reward waiting |
+| Convex, Aura | Ethereum | by shape: a rewards contract's stake is the pool share its booster names |
+| Vote locks (Curve's, and NFT locks like Aerodrome's and Velodrome's) | the same four | by shape: what `locked()` says, in the coin `token()` names |
+| Any token it holds that is a share of something | the same four | every token ever sent to it, kept when the token itself proves what it is worth: vaults, pool shares, gauges, Aave V2 and its copies (deposits and debts) |
+| Any contract that remembers the wallet | the same four | see below |
 
 Positions in a contract whose `owner()` is the wallet (a DSProxy, an app's position manager) are read too.
 
-Not read yet: Aave V2, Curve, Fluid, Pendle, deposits that give no token (Aztec, EigenLayer).
+### Protocols nobody here has heard of
+
+A staking contract, a lock or a farm gives the wallet no token. But it names the wallet in an event when the
+wallet comes in. So the wallet's history is searched for every event that names it, whatever the event is, and each
+contract that sent one is asked the questions such contracts answer: `stakedBalance(wallet)`, `deposits(wallet)`,
+`locked(wallet)`, `userInfo(wallet)` and some forty more (`src/probe.ts`). An answer counts only when the wallet
+really went there itself, the coin is known, and the contract holds that much of it (or the wallet sent it that
+much). A new protocol built the usual way shows up with no code written for it.
+
+Not read yet: Curve's vote lock on other networks, Fluid vaults, Pendle, Liquity troves, private deposits (Aztec).
 
 ## Run it
 
@@ -51,7 +65,8 @@ old logs). What it finds is kept in `state.json` (`STATE`).
 
 From the chain, in this order: Aave's oracle on that network; your
 [iw-indexer](https://github.com/clawdbotatg/iw-indexer) if `INDEXER_URL` is set; the coin's deepest Uniswap V3 pool
-against ETH or USDC, when that side of the pool holds $5,000 or more. Morpho collateral with no price (a Pendle PT)
+against ETH or USDC, when that side of the pool holds $5,000 or more; then the same in Uniswap V4; then in two-coin
+pools of the older kind (Uniswap V2, Sushi, Aerodrome, Velodrome). Morpho collateral with no price (a Pendle PT)
 is worth what its market's oracle says. A coin with no price counts for nothing.
 
 ## Tested against Zerion

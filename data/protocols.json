@@ -2,6 +2,7 @@
   "1": {
     "name": "Ethereum",
     "usdc": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "pairs": [{ "factory": "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f", "kind": "v2" }, { "factory": "0xC0AEe478e3658e2610c5F7A4A2E1777cE9e4f2Ac", "kind": "v2" }],
     "wrapped": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
     "aave": [
       {
@@ -61,6 +62,8 @@
       "posm": "0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e",
       "from": 21688329
     },
+    "sky": { "engine": "0xCe01C90dE7FD1bcFa39e237FE6D8D9F569e8A6a3", "url": "https://app.sky.money" },
+    "eigen": { "delegation": "0x39053D51B77DC0d36036Fc1fCc8Cb819df8Ef37A", "url": "https://app.eigenlayer.xyz", "same": { "0x83e9115d334d248ce39a6f36144aeab5b3456e75": "0xec53bF9167f50cDEB3Ae105f56099aaaB9061F83" } },
     "interfold": {
       "registry": "0x0ec90465095C21830BEcED07e032809A2Bd2915F",
       "from": 25786382,
@@ -88,6 +91,7 @@
   "8453": {
     "name": "Base",
     "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "pairs": [{ "factory": "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6", "kind": "v2" }, { "factory": "0x420DD381b31aEf6683db6B902084cB0FFECe40Da", "kind": "solidly" }],
     "wrapped": "0x4200000000000000000000000000000000000006",
     "aave": [
       {
@@ -155,6 +159,7 @@
   "42161": {
     "name": "Arbitrum",
     "usdc": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831",
+    "pairs": [{ "factory": "0xf1D7CC64Fb4452F05c498126312eBE29f30Fbcf9", "kind": "v2" }],
     "wrapped": "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1",
     "aave": [
       {
@@ -203,6 +208,7 @@
   "10": {
     "name": "Optimism",
     "usdc": "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+    "pairs": [{ "factory": "0x0c3c1c532F1e39EdF36BE9Fe0bE1410313E074Bf", "kind": "v2" }, { "factory": "0xF1046053aa5682b4F9a81b5481394DA16BE5FF5a", "kind": "solidly" }],
     "wrapped": "0x4200000000000000000000000000000000000006",
     "aave": [
       {

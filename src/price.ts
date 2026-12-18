@@ -8,6 +8,8 @@ import { meta } from "./tokens.ts";
  *   2. your indexer, if INDEXER_URL is set (iw-indexer's /prices: pools, vaults, bridged coins)
  *   3. the coin's deepest Uniswap v3 pool against the wrapped coin or USDC: its price there now, when that side of
  *      the pool holds $5,000 or more
+ *   4. the same in Uniswap v4
+ *   5. its deepest two-coin pool of the older kind (Uniswap v2, Sushi, Velodrome, Aerodrome), by the same rule
  * No price: the coin counts for nothing (as in the wallet: no price, no dollars). Kept a minute.
  */
 type A = `0x${string}`;
@@ -142,10 +144,34 @@ export async function prices(c: ChainCfg, tokens: A[]): Promise<Map<string, numb
     for (const [t, b] of best) if (b.v > 0 && Number.isFinite(b.v)) got(t, b.v);
     todo = todo.filter(t => !out.has(t));
   }
+  // 5. its deepest two-coin pool of the older kind (Uniswap v2 and its copies; Velodrome and Aerodrome, where the
+  //    network's own coins trade) against the wrapped coin or USDC: one coin's reserve over the other's
+  if (c.pairs?.length && todo.length) {
+    const w = c.wrapped.toLowerCase() as A, usdc = c.usdc.toLowerCase() as A;
+    const wp = out.get(w) ?? (await prices(c, [w])).get(w);
+    const qp = new Map<string, number>([[usdc, 1], ...(wp ? ([[w, wp]] as [string, number][]) : [])]);
+    const asks = todo.filter(t => !qp.has(t)).flatMap(t => [...qp.keys()].flatMap(q => c.pairs!.map(p => ({ t, q: q as A, p }))));
+    const pools = await c.client.multicall({ contracts: asks.map(x => (x.p.kind === "solidly" ? { address: x.p.factory, abi: v2, functionName: "getPool", args: [x.t, x.q, false] } : { address: x.p.factory, abi: v2, functionName: "getPair", args: [x.t, x.q] }) as any) });
+    const live = asks.map((x, i) => ({ ...x, pool: pools[i].result as A | undefined })).filter(x => x.pool && !/^0x0+$/.test(x.pool));
+    const m = await meta(c, [...todo, w, usdc]);
+    // what the pool holds of each coin, asked of the coins themselves (not of the pool)
+    const st = await c.client.multicall({ contracts: live.flatMap(x => [{ address: x.t, abi: v3, functionName: "balanceOf", args: [x.pool!] }, { address: x.q, abi: v3, functionName: "balanceOf", args: [x.pool!] }] as const) });
+    const best = new Map<A, { depth: number; v: number }>();
+    live.forEach((x, i) => {
+      const a = st[i * 2], b = st[i * 2 + 1], mt = m.get(x.t), mq = m.get(x.q);
+      if (a.status !== "success" || b.status !== "success" || !mt || !mq || !(a.result as bigint)) return;
+      const rt = Number(a.result) / 10 ** mt.decimals, rq = Number(b.result) / 10 ** mq.decimals;
+      const depth = rq * qp.get(x.q)!;
+      if (depth >= MIN_DEPTH && (!best.has(x.t) || best.get(x.t)!.depth < depth)) best.set(x.t, { depth, v: (rq / rt) * qp.get(x.q)! });
+    });
+    for (const [t, b] of best) if (b.v > 0 && Number.isFinite(b.v)) got(t, b.v);
+    todo = todo.filter(t => !out.has(t));
+  }
   for (const t of todo) cache.set(`${c.id}:${t}`, { at: Date.now(), v: undefined });
   return out;
 }
 
+const v2 = parseAbi(["function getPair(address,address) view returns (address)", "function getPool(address,address,bool) view returns (address)"]);
 const V4_INIT = keccak256(toHex("Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)"));
 const v4 = parseAbi(["function getSlot0(bytes32) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)", "function getLiquidity(bytes32) view returns (uint128)"]);
 // a coin's v4 pools against a coin we can price ("first": the coin is the pool's first), and how far the search got

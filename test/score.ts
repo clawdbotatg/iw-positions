@@ -134,6 +134,8 @@ for (const w of wallets) {
   }
   for (const f of o.failed) console.log(`${w.label.slice(0, 26).padEnd(26)} FAILED ${f}`);
   if (o.failed.length) failed++;
+  // what the general search (src/probe.ts) found, for a person to look at: it is the reader most able to be wrong
+  for (const p of o.positions) if (p.id.startsWith("probe") ||(p.id.startsWith("held:") && p.parts.some(x => x.type === "loan"))) console.log(`PROBE ${w.address} ${p.id} $${p.usd.toFixed(0)} ${p.name} | ${p.parts.map(x => `${x.amount.toPrecision(6)} ${x.symbol}`).join(" ")}`);
   const pidOf = (p: { chainId: number; id: string }) => `${p.chainId}:${p.id.replace(/@.*$/, "").split(":").pop()}`;
   const parts = o.positions.flatMap(p => p.parts.map(x => ({ pid: pidOf(p), usd: Math.abs(x.usd), chain: p.chainId, token: x.token.toLowerCase(), sym: sym(x.symbol), amount: x.amount, receipts: p.receipts, used: false })));
   const rows = (zj.data ?? [])

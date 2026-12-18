@@ -40,13 +40,18 @@ const abi = parseAbi([
   "function stakeToken() view returns (address)",
   "function STAKING_TOKEN() view returns (address)",
   "function getUnderlyingToken() view returns (address)",
+  "function UNDERLYING_ASSET_ADDRESS() view returns (address)",
+  "function name() view returns (string)",
+  "function pid() view returns (uint256)",
+  "function operator() view returns (address)",
+  "function poolInfo(uint256) view returns (address lptoken, address token, address gauge, address crvRewards, address stash, bool shutdown)",
   "function underlying() view returns (address)",
   "function want() view returns (address)",
   "function getPricePerFullShare() view returns (uint256)",
   "function exchangeRateStored() view returns (uint256)",
   "function balanceOf(address) view returns (uint256)",
 ]);
-const ONE_FOR_ONE = ["stakingToken", "staking_token", "lp_token", "stakeToken", "STAKING_TOKEN", "getUnderlyingToken"] as const;
+const ONE_FOR_ONE = ["stakingToken", "staking_token", "lp_token", "stakeToken", "STAKING_TOKEN", "getUnderlyingToken", "UNDERLYING_ASSET_ADDRESS"] as const;
 const ETH = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const ZERO = /^0x0+$/;
 
@@ -57,7 +62,7 @@ export type Shape =
   | { kind: "pair"; token0: A; token1: A }
   | { kind: "balancer"; vault: A; poolId: A; self: A }
   | { kind: "curve"; pool: A; coins: A[] }
-  | { kind: "same"; inner: A; decimals: number; innerDecimals: number };
+  | { kind: "same"; inner: A; decimals: number; innerDecimals: number; debt?: boolean };
 const shapes = new Map<string, Promise<Shape>>();
 
 export function shape(c: ChainCfg, t: A): Promise<Shape> {
@@ -73,7 +78,7 @@ export function shape(c: ChainCfg, t: A): Promise<Shape> {
 
 async function read(c: ChainCfg, t: A): Promise<Shape> {
   const call = (functionName: string, args: unknown[] = [], address: A = t) => ({ address, abi, functionName, args }) as any;
-  const names = ["asset", "pricePerShare", "token", "decimals", "token0", "token1", "getReserves", "getPoolId", "getVault", "minter", "get_virtual_price", "want", "getPricePerFullShare", "underlying", "exchangeRateStored", ...ONE_FOR_ONE];
+  const names = ["asset", "pricePerShare", "token", "decimals", "token0", "token1", "getReserves", "getPoolId", "getVault", "minter", "get_virtual_price", "want", "getPricePerFullShare", "underlying", "exchangeRateStored", "pid", "operator", ...ONE_FOR_ONE];
   // `many` knows a refused request from a token that has none of these: a refusal must not be kept as "a plain coin"
   const r = await many(c, [...names.map(n => call(n)), call("coins", [0n]), call("convertToAssets", [10n ** 18n])]);
   const get = (n: string) => r[names.indexOf(n)];
@@ -92,11 +97,20 @@ async function read(c: ChainCfg, t: A): Promise<Shape> {
     const coins = cs.flatMap(x => (x.status === "success" ? [x.result as A] : []));
     if (coins.length >= 2) return { kind: "curve", pool, coins };
   }
+  // Convex, Aura and their copies: a rewards contract holds the stake, and says only its pool's number and who runs
+  // it (the "booster"). The booster's list says which pool share that number is, and names this contract back.
+  if (get("pid") !== undefined && addr(get("operator"))) {
+    const info = (await c.wild.readContract({ address: addr(get("operator"))!, abi, functionName: "poolInfo", args: [get("pid") as bigint] }).catch(() => null)) as readonly [A, A, A, A, A, boolean] | null;
+    if (info && info[3].toLowerCase() === t.toLowerCase() && addr(info[0])) return { kind: "same", inner: info[0], decimals, innerDecimals: decimals };
+  }
   for (const n of ONE_FOR_ONE) {
     const inner = addr(get(n));
     if (!inner) continue;
     const d = await c.wild.readContract({ address: inner, abi, functionName: "decimals" }).catch(() => null);
-    if (d !== null) return { kind: "same", inner, decimals, innerDecimals: Number(d) };
+    if (d === null) continue;
+    // an Aave-style token says what it is a claim on the same way whether it is a deposit or a debt: its name tells
+    const debt = n === "UNDERLYING_ASSET_ADDRESS" && /debt/i.test(String(await c.wild.readContract({ address: t, abi, functionName: "name" }).catch(() => "")));
+    return { kind: "same", inner, decimals, innerDecimals: Number(d), ...(debt ? { debt } : {}) };
   }
   return { kind: "coin" };
 }
@@ -105,7 +119,7 @@ async function read(c: ChainCfg, t: A): Promise<Shape> {
  * One level down: what `amount` of `t` is a claim on, and `keeper`, the contract that should be holding it (the
  * pool, the vault). null for a plain coin. Curve's 0xEeee… for ETH comes back as the wrapped coin.
  */
-export async function first(c: ChainCfg, t: A, amount: bigint): Promise<{ coins: Coin[]; keeper: A; kind: Shape["kind"] } | null> {
+export async function first(c: ChainCfg, t: A, amount: bigint): Promise<{ coins: Coin[]; keeper: A; kind: Shape["kind"]; debt?: boolean } | null> {
   const s = await shape(c, t);
   const read = (functionName: string, args: unknown[] = [], address: A = t) => c.wild.readContract({ address, abi, functionName, args } as any) as Promise<any>;
   const eth = (coins: Coin[]) => coins.map(x => (x.token.toLowerCase() === ETH ? { ...x, token: c.wrapped } : x)).filter(x => x.amount > 0n);
@@ -127,11 +141,24 @@ export async function first(c: ChainCfg, t: A, amount: bigint): Promise<{ coins:
       return { kind: s.kind, keeper: s.vault, coins: eth(inside) };
     }
     case "curve": {
-      const [supply, ...bal] = await Promise.all([read("totalSupply"), ...s.coins.map((_, i) => read("balances", [BigInt(i)], s.pool))]);
-      return { kind: s.kind, keeper: s.pool, coins: supply ? eth(s.coins.map((token, i) => ({ token, amount: (amount * (bal[i] as bigint)) / supply }))) : [] };
+      // A pool's own count of a coin is not the coin: the CRV/ETH pool drained in 2023 still says it has 1.5 billion
+      // CRV and holds none. So each coin counts up to what the pool really holds (ETH: its own balance, or wrapped).
+      const n = s.coins.length;
+      const isEth = (t: A) => t.toLowerCase() === ETH || t.toLowerCase() === c.wrapped.toLowerCase();
+      const [supply, ethThere, ...rest] = await Promise.all([
+        read("totalSupply"),
+        s.coins.some(isEth) ? c.wild.getBalance({ address: s.pool }) : 0n,
+        ...s.coins.map((_, i) => read("balances", [BigInt(i)], s.pool)),
+        ...s.coins.map(t => (t.toLowerCase() === ETH ? 0n : read("balanceOf", [s.pool], t).catch(() => 0n))),
+      ]);
+      const real = (i: number) => {
+        const says = rest[i] as bigint, holds = (rest[n + i] as bigint) + (isEth(s.coins[i]) ? (ethThere as bigint) : 0n);
+        return says < holds ? says : holds;
+      };
+      return { kind: s.kind, keeper: s.pool, coins: supply ? eth(s.coins.map((token, i) => ({ token, amount: (amount * real(i)) / supply }))) : [] };
     }
     case "same":
-      return { kind: s.kind, keeper: t, coins: eth([{ token: s.inner, amount: s.innerDecimals >= s.decimals ? amount * 10n ** BigInt(s.innerDecimals - s.decimals) : amount / 10n ** BigInt(s.decimals - s.innerDecimals) }]) };
+      return { kind: s.kind, keeper: t, debt: s.debt, coins: eth([{ token: s.inner, amount: s.innerDecimals >= s.decimals ? amount * 10n ** BigInt(s.innerDecimals - s.decimals) : amount / 10n ** BigInt(s.decimals - s.innerDecimals) }]) };
   }
 }
 

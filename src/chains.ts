@@ -22,6 +22,9 @@ export type ChainCfg = {
   pancakeV3?: { npm: A; factory: A; chef: A }; // Uniswap v3's code; an NFT that is farming sits in "chef"
   uniV4?: { poolManager: A; stateView: A; posm?: A; from: number }; // prices (src/price.ts); posm: its positions contract (src/univ4.ts)
   interfold?: { registry: A; from: number; url: string; escrow?: A; vote?: string }; // node bonds: see src/interfold.ts
+  pairs?: { factory: A; kind: "v2" | "solidly" }[]; // factories of two-coin pools, for prices (src/price.ts)
+  sky?: { engine: A; url: string }; // Sky's staking engine: see src/sky.ts
+  eigen?: { delegation: A; url: string; same?: Record<string, string> }; // EigenLayer's delegation manager: see src/eigen.ts
   rpc: string;
   client: PublicClient;
   wild: PublicClient; // for contracts nobody has vetted: see chains()
@@ -105,7 +108,36 @@ export async function many(c: ChainCfg, calls: any[]): Promise<unknown[]> {
   return out;
 }
 
-export type Log = { address: A; topics: string[]; data: string; blockNumber: string; transactionHash?: string };
+/**
+ * As `many`, for calls with no ABI to go by: each is an address and its call data, and what comes back is the raw
+ * answer (undefined: it refused, or there is nothing at the address). 400 at a time.
+ */
+const agg = [{ type: "function", name: "aggregate3", stateMutability: "view", inputs: [{ type: "tuple[]", components: [{ name: "target", type: "address" }, { name: "allowFailure", type: "bool" }, { name: "callData", type: "bytes" }] }], outputs: [{ type: "tuple[]", components: [{ name: "success", type: "bool" }, { name: "returnData", type: "bytes" }] }] }] as const;
+export async function raw(c: ChainCfg, calls: { to: A; data: A }[]): Promise<(A | undefined)[]> {
+  const out: (A | undefined)[] = new Array(calls.length);
+  const run = async (from: number, to: number): Promise<void> => {
+    try {
+      const r = await c.wild.readContract({ address: MULTICALL, abi: agg, functionName: "aggregate3", args: [calls.slice(from, to).map(x => ({ target: x.to, allowFailure: true, callData: x.data }))] });
+      r.forEach((x, i) => (out[from + i] = x.success && x.returnData !== "0x" ? x.returnData : undefined));
+    } catch {
+      if (to - from <= 1) return;
+      const mid = (from + to) >> 1;
+      await run(from, mid);
+      await run(mid, to);
+    }
+  };
+  const starts = Array.from({ length: Math.ceil(calls.length / 400) }, (_, i) => i * 400);
+  await pool(starts, 3, s => run(s, Math.min(s + 400, calls.length)));
+  return out;
+}
+
+/** Every address data/protocols.json names for this network (lowercase): the contracts a reader here already asks. */
+export function configured(c: ChainCfg): Set<string> {
+  const { client, wild, ...cfg } = c;
+  return new Set((JSON.stringify(cfg).match(/0x[0-9a-fA-F]{40}\b/g) ?? []).map(x => x.toLowerCase()));
+}
+
+export type Log ={ address: A; topics: string[]; data: string; blockNumber: string; transactionHash?: string };
 export async function logs(c: ChainCfg, filter: { address?: A | A[]; topics: (string | string[] | null)[] }, from: bigint, to: bigint, reached?: (block: bigint, found: Log[]) => void) {
   const out: Log[] = [];
   const one = (a: bigint, b: bigint) => c.client.request({ method: "eth_getLogs", params: [{ ...filter, fromBlock: `0x${a.toString(16)}`, toBlock: `0x${b.toString(16)}` } as any] }) as Promise<Log[]>;

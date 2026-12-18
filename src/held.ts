@@ -1,6 +1,6 @@
 import { encodeFunctionData, parseAbi } from "viem";
 import { type ChainCfg, many, pool } from "./chains.ts";
-import { history } from "./history.ts";
+import { history, sentOf } from "./history.ts";
 import { prices } from "./price.ts";
 import { meta, units } from "./tokens.ts";
 import type { Found, Part } from "./types.ts";
@@ -64,7 +64,9 @@ export async function held(c: ChainCfg, wallet: A): Promise<Found[]> {
   const h = await history(c, wallet);
   const me = wallet.toLowerCase();
   const sent = new Set(h["sent"] ?? []);
-  const cand = [...new Set([...(h["got"] ?? []), ...sent])].filter(a => /^0x[0-9a-f]{40}$/.test(a) && a !== me && !/^0x0+$/.test(a)) as A[];
+  // and every contract that named the wallet in an event (a rewards contract that holds a stake put in through
+  // another contract: Convex): the newest 1,500 of those
+  const cand = [...new Set([...(h["got"] ?? []), ...sent, ...(h["named"] ?? []).slice(-1500)])].filter(a => /^0x[0-9a-f]{40}$/.test(a) && a !== me && !/^0x0+$/.test(a)) as A[];
   if (!cand.length) return [];
   const bal = await many(c, cand.map(address => ({ address, abi, functionName: "balanceOf", args: [wallet] })));
   const have = cand.flatMap((t, i) => (typeof bal[i] === "bigint" && (bal[i] as bigint) > 0n ? [{ t, amount: bal[i] as bigint }] : []));
@@ -80,23 +82,27 @@ export async function held(c: ChainCfg, wallet: A): Promise<Found[]> {
     // and one for one it must be: it holds enough of the coin for EVERY holder's balance, not just this one's. A
     // token sold on a curve (Eminence, 2020) holds the coin too, but 8,500 of it is not a claim on 8,500 DAI.
     if (typeof supply !== "bigint" || there < supply) return null;
-    return { kind: "same" as const, keeper: t, coins: [{ token: into[0], amount }] };
+    return { kind: "same" as const, keeper: t, coins: [{ token: into[0], amount }], debt: false };
   };
   // six at a time: a wallet holds hundreds of junk tokens, and each is a request to find out it is junk
   await pool(have, 6, async ({ t, amount }) => {
       const f = (await first(c, t, amount).catch(() => null)) ?? (await staked(t, amount));
       if (!f || !f.coins.length) return;
-      if (!sent.has(t.toLowerCase())) {
+      if (!sent.has(t.toLowerCase()) || f.debt) {
         const there = await Promise.all(f.coins.map(x => c.wild.readContract({ address: x.token, abi, functionName: "balanceOf", args: [f.keeper] }).catch(() => 0n)));
         // ETH in a Curve pool is the pool's own balance, not a token's
         const eth = f.coins.some(x => x.token.toLowerCase() === c.wrapped.toLowerCase()) ? await c.wild.getBalance({ address: f.keeper }) : 0n;
-        const holds = f.coins.every((x, i) => there[i] >= x.amount || (x.token.toLowerCase() === c.wrapped.toLowerCase() && eth >= x.amount));
-        // or the wallet made the token itself: it was minted to the wallet in a transaction the wallet sent
+        const holds = !f.debt && f.coins.every((x, i) => there[i] >= x.amount || (x.token.toLowerCase() === c.wrapped.toLowerCase() && eth >= x.amount));
+        // or the wallet made the token itself: it was minted to the wallet, or the contract named the wallet, in a
+        // transaction the wallet sent
         // (a deposit through a helper contract: nothing went from the wallet to the vault, but it did ask for it)
-        const tx = holds ? undefined : (h["minted"] ?? []).find(x => x.startsWith(t.toLowerCase() + ":"))?.split(":")[1];
-        const asked = tx ? await c.wild.getTransaction({ hash: tx as A }).then(x => x.from.toLowerCase() === me, () => false) : false;
+        const txs = holds ? [] : [...(h["minted"] ?? []), ...(h["namedtx"] ?? [])].filter(x => x.startsWith(t.toLowerCase() + ":")).map(x => x.split(":")[1]);
+        const asked = (await Promise.all(txs.map(hash => c.wild.getTransaction({ hash: hash as A }).then(x => x.from.toLowerCase() === me, () => false)))).some(Boolean);
         // or the way out works: the exit call, run on the node as the wallet (nothing is sent), pays the coin out
-        if (!holds && !asked && !(await pays(c, wallet, t, amount, f.coins[0]))) return;
+        // or the wallet has parted with that coin, a third of this much at least, to anyone (a wallet that is
+        // itself a contract sends no transactions of its own; a stake put in through a helper names no one)
+        const gave = !f.debt && f.coins.every(x => sentOf(h, x.token) * 3n >= x.amount);
+        if (!holds && !asked && !gave && (f.debt || !(await pays(c, wallet, t, amount, f.coins[0])))) return;
       }
       const coins = (await Promise.all(f.coins.map(x => explode(c, x.token, x.amount, 1)))).flat();
       if (!coins.length) return;
@@ -107,7 +113,7 @@ export async function held(c: ChainCfg, wallet: A): Promise<Found[]> {
         const m = mt.get(x.token.toLowerCase());
         if (!m) continue;
         const amt = units(x.amount, m.decimals);
-        parts.push({ type: f.kind === "same" ? "staked" : "deposit", token: x.token, symbol: m.symbol, amount: amt, usd: amt * (px.get(x.token.toLowerCase()) ?? 0) });
+        parts.push({ type: f.debt ? "loan" : f.kind === "same" ? "staked" : "deposit", token: x.token, symbol: m.symbol, amount: amt, usd: amt * (px.get(x.token.toLowerCase()) ?? 0) });
       }
       if (!parts.length) return;
       const name = String((nm[0].status === "success" && nm[0].result) || (nm[1].status === "success" && nm[1].result) || `${parts.map(p => p.symbol).join("/")} ${WORDS[f.kind]}`).slice(0, 60);

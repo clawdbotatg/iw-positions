@@ -25,6 +25,10 @@ const DEPOSIT = toEventSelector("Deposit(address,address,uint256,uint256)");
 const TRANSFER = toEventSelector("Transfer(address,address,uint256)");
 const FLOW = toEventSelector("FlowUpdated(address,address,address,int96,int256,int256,bytes)");
 const APPROVAL =toEventSelector("Approval(address,address,uint256)");
+// a farm ("MasterChef") deposit: the pool's number is in the event, and the farm is asked with it (src/probe.ts)
+const CHEF = toEventSelector("Deposit(address,uint256,uint256)");
+// events that move a token: the contract that sends one is a token, not a place the wallet has something in
+const MOVES = new Set<string>([TRANSFER, APPROVAL, toEventSelector("ApprovalForAll(address,address,bool)"), toEventSelector("TransferSingle(address,address,address,uint256,uint256)"), toEventSelector("TransferBatch(address,address,address,uint256[],uint256[])")]);
 
 function wants(c: ChainCfg, born: number): Want[] {
   const w: Want[] = [
@@ -32,6 +36,11 @@ function wants(c: ChainCfg, born: number): Want[] {
     { key: "got", topic0: [TRANSFER], place: 2, from: born, take: "address" },
     // money streamed to it (Superfluid) arrives with no Transfer: the stream's start names the token
     { key: "got", topic0: [FLOW], place: 3, from: born, take: "a1" },
+    // ANY event that names the wallet (no topic0: every event): a Staked, a Deposit, a Locked, of a protocol nobody
+    // here has heard of. The contract that sent it remembers the wallet, and is asked what it has there (src/probe.ts)
+    { key: "named", topic0: [], place: 1, from: born, take: "address" },
+    { key: "named", topic0: [], place: 2, from: born, take: "address" },
+    { key: "named", topic0: [], place: 3, from: born, take: "address" },
   ];
   if (c.morpho) {
     const blue = c.morpho.blue.toLowerCase() as A, from = c.morpho.from;
@@ -61,6 +70,12 @@ async function firstBlock(c: ChainCfg, wallet: A, head: bigint): Promise<number>
   }
 }
 
+/** How much of a token the wallet has ever sent out, to anyone (base units), from a history's "out". */
+export function sentOf(h: Record<string, string[]>, token: string): bigint {
+  const t = `:${token.toLowerCase()}:`;
+  return (h["out"] ?? []).reduce((s, x) => (x.slice(42, 86) === t ? s + BigInt(x.slice(86)) : s), 0n);
+}
+
 /** What the wallet's history holds on this network, by name (addresses lowercase, 20 bytes; market ids as they are). */
 export function history(c: ChainCfg, wallet: A): Promise<Record<string, string[]>> {
   const k = `${c.id}:${wallet.toLowerCase()}`;
@@ -70,34 +85,57 @@ export function history(c: ChainCfg, wallet: A): Promise<Record<string, string[]
       k,
       (p = (async () => {
         const head = await c.client.getBlockNumber();
-        const sig = "3:" +wants(c, 0).map(w => `${w.key}@${w.place}`).join(",");
+        const sig = "5:" +wants(c, 0).map(w => `${w.key}@${w.place}`).join(",");
         const st = seen(k, sig);
         if (!st.found["born"]) st.found["born"] = [String(await firstBlock(c, wallet, head))];
         const ws = wants(c, Number(st.found["born"][0]));
         const found = new Map(Object.entries(st.found).map(([key, v]) => [key, new Set(v)]));
         const me = pad(wallet).toLowerCase();
         const minted = new Set([...(found.get("minted") ?? [])].map(x => x.split(":")[0]));
-        const save = () => keep(k, { ...st, found: Object.fromEntries([...found].map(([key, v]) => [key, [...v]])) });
+        // how much of each token it sent where, in all ("where:token" → base units): a contract's claim that the
+        // wallet has something there is weighed against what the wallet really put in
+        const out = new Map((st.found["out"] ?? []).map(x => [x.slice(0, 85), BigInt(x.slice(86))]));
+        const hashed = new Map<string, number>();
+        for (const x of found.get("namedtx") ?? []) hashed.set(x.split(":")[0], (hashed.get(x.split(":")[0]) ?? 0) + 1);
+        const save = () => keep(k, { ...st, found: { ...Object.fromEntries([...found].map(([key, v]) => [key, [...v]])), out: [...out].map(([key, v]) => `${key}:${v}`) } });
         await Promise.all(
           ([1, 2, 3] as const).map(async place => {
             const g = ws.filter(w => w.place === place);
             if (!g.length) return;
             const from = BigInt(Math.max((st.to[place] ?? -1) + 1, Math.min(...g.map(w => w.from))));
             if (from > head) return;
-            const topics: (string | string[] | null)[] = [[...new Set(g.flatMap(w => w.topic0))], null, null, null].slice(0, place + 1);
+            const topics: (string | string[] | null)[] = [g.some(w => !w.topic0.length) ? null : [...new Set(g.flatMap(w => w.topic0))], null, null, null].slice(0, place + 1);
             topics[place] = me;
             const address = g.every(w => w.address) ? [...new Set(g.map(w => w.address!))] : undefined;
             const take = (got: Log[]) => {
               for (const l of got)
                 for (const w of g) {
-                  if (!w.topic0.includes(l.topics[0]) || (w.address && l.address.toLowerCase() !== w.address) || Number(l.blockNumber) < w.from) continue;
-                  const v = w.take === "address" ? l.address.toLowerCase() : w.take === 1 ? l.topics[1] : w.take === "a1" ? `0x${l.topics[1]?.slice(26)}` : `0x${l.topics[w.take]?.slice(26)}`;
+                  if ((w.topic0.length ? !w.topic0.includes(l.topics[0]) : MOVES.has(l.topics[0])) || (w.address && l.address.toLowerCase() !== w.address) || Number(l.blockNumber) < w.from) continue;
+                  const v =w.take === "address" ? l.address.toLowerCase() : w.take === 1 ? l.topics[1] : w.take === "a1" ? `0x${l.topics[1]?.slice(26)}` : `0x${l.topics[w.take]?.slice(26)}`;
                   if (!found.has(w.key)) found.set(w.key, new Set());
                   found.get(w.key)!.add(v);
                   // which token it sent where ("where:token"): a staking contract is named by what was put in it
                   if (w.key === "sent" && l.topics[0] === TRANSFER && l.topics.length === 3) {
                     if (!found.has("paid")) found.set("paid", new Set());
                     found.get("paid")!.add(`${v}:${l.address.toLowerCase()}`);
+                    const amount = /^0x[0-9a-f]{64}$/i.test(l.data) ? BigInt(l.data) : 0n;
+                    if (amount) out.set(`${v}:${l.address.toLowerCase()}`, (out.get(`${v}:${l.address.toLowerCase()}`) ?? 0n) + amount);
+                  }
+                  // an NFT it handed to a contract ("nft:to:id"): a lock given back to start a withdrawal (src/probe.ts)
+                  if (w.key === "sent" && l.topics[0] === TRANSFER && l.topics.length === 4) {
+                    if (!found.has("nftout")) found.set("nftout", new Set());
+                    found.get("nftout")!.add(`${l.address.toLowerCase()}:${v}:${BigInt(l.topics[3])}`);
+                  }
+                  // three transactions for each contract that named the wallet: was one the wallet's own? (src/probe.ts;
+                  // anyone may claim a reward in a wallet's name, so one is not enough to go by)
+                  if (w.key === "named" && l.transactionHash && (hashed.get(v) ?? 0) < 3) {
+                    hashed.set(v, (hashed.get(v) ?? 0) + 1);
+                    if (!found.has("namedtx")) found.set("namedtx", new Set());
+                    found.get("namedtx")!.add(`${v}:${l.transactionHash}`);
+                  }
+                  if (w.key === "named" && place === 1 && l.topics[0] === CHEF && l.topics.length === 3) {
+                    if (!found.has("chef")) found.set("chef", new Set());
+                    found.get("chef")!.add(`${v}:${BigInt(l.topics[2])}`);
                   }
                   // a token made straight to the wallet (sent from the zero address): the first such transaction
                   // is kept, so src/held.ts can ask whether the wallet itself sent it
@@ -116,6 +154,7 @@ export function history(c: ChainCfg, wallet: A): Promise<Record<string, string[]
           }),
         );
         save();
+        found.set("out", new Set([...out].map(([key, v]) => `${key}:${v}`)));
         return Object.fromEntries([...found].map(([key, v]) => [key, [...v]]));
       })().finally(() => running.delete(k))),
     );

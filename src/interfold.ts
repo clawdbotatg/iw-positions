@@ -42,7 +42,8 @@ const escrow = parseAbi(["function token() view returns (address)", "function ow
 async function locks(c: ChainCfg, wallet: A): Promise<Found[]> {
   const f = c.interfold!;
   if (!f.escrow) return [];
-  const ids = await c.client.readContract({ address: f.escrow, abi: escrow, functionName: "ownedTokens", args: [wallet] });
+  const [mine, leaving] = await Promise.all([c.client.readContract({ address: f.escrow, abi: escrow, functionName: "ownedTokens", args: [wallet] }), exiting(c, wallet).catch(() => [] as bigint[])]);
+  const ids = [...mine, ...leaving];
   if (!ids.length) return [];
   const [token, held] = await Promise.all([
     c.client.readContract({ address: f.escrow, abi: escrow, functionName: "token" }),
@@ -53,8 +54,36 @@ async function locks(c: ChainCfg, wallet: A): Promise<Found[]> {
   if (!m) return [];
   return ids.flatMap((id, i) => {
     const amount = units(held[i].amount, m.decimals);
-    return amount > 0 ? [{ id: `interfold-lock:${c.id}:${id}`, chainId: c.id, name: `Locked ${m.symbol} #${id}`, protocol: "Interfold", parts: [{ type: "staked" as const, token, symbol: m.symbol, amount, usd: amount * (px.get(token.toLowerCase()) ?? 0) }], receipts: [], url: f.vote ?? f.url }] : [];
+    return amount > 0 ? [{ id: `interfold-lock:${c.id}:${id}`, chainId: c.id, name: `${i < mine.length ? "Locked" : "Leaving"} ${m.symbol} #${id}`, protocol: "Interfold", parts: [{ type: "staked" as const, token, symbol: m.symbol, amount, usd: amount * (px.get(token.toLowerCase()) ?? 0) }], receipts: [], url: f.vote ?? f.url }] : [];
   });
+}
+
+/**
+ * Locks on their way out. Asking to withdraw hands the lock's NFT to the escrow, so the escrow no longer lists it
+ * for the wallet; the exit queue still names the wallet as the one who gets the FOLD when the wait is over. Which
+ * locks: the NFTs the wallet ever sent to the escrow (searched once, then only new blocks).
+ */
+const queueAbi = parseAbi(["function lockNFT() view returns (address)", "function queue() view returns (address)", "function ticketHolder(uint256) view returns (address)"]);
+const TRANSFER = keccak256(toHex("Transfer(address,address,uint256)"));
+const left = new Map<string, { to: bigint; ids: Set<bigint> }>();
+async function exiting(c: ChainCfg, wallet: A): Promise<bigint[]> {
+  const f = c.interfold!, k = `${c.id}:${wallet.toLowerCase()}`;
+  const [nft, queue, head] = await Promise.all([
+    c.client.readContract({ address: f.escrow!, abi: queueAbi, functionName: "lockNFT" }),
+    c.client.readContract({ address: f.escrow!, abi: queueAbi, functionName: "queue" }),
+    c.client.getBlockNumber(),
+  ]);
+  const seen = left.get(k) ?? { to: BigInt(f.from) - 1n, ids: new Set<bigint>() };
+  if (head > seen.to) {
+    const word = (a: string) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
+    for (const l of await logs(c, { address: nft, topics: [TRANSFER, word(wallet), word(f.escrow!)] }, seen.to + 1n, head)) seen.ids.add(BigInt(l.topics[3]));
+    seen.to = head;
+    left.set(k, seen);
+  }
+  const ids = [...seen.ids];
+  if (!ids.length) return [];
+  const holders = await c.client.multicall({ contracts: ids.map(id => ({ address: queue, abi: queueAbi, functionName: "ticketHolder", args: [id] }) as const) });
+  return ids.filter((_, i) => holders[i].status === "success" && String(holders[i].result).toLowerCase() === wallet.toLowerCase());
 }
 
 async function bonds(c: ChainCfg, wallet: A): Promise<Found[]> {
