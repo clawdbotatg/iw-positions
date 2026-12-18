@@ -74,8 +74,9 @@ is worth what its market's oracle says. A coin with no price counts for nothing.
 `test/score.ts` reads the 91 wallets in `test/wallets.json` (well-known people and active traders) both ways: how
 many of the dollars Zerion shows do we find, coin by coin, whatever the protocol is called?
 
-On 2026-12-16: **92%** ($5.09M of $5.56M). 22 of the 47 wallets with $100 or more are at 90% or better; the small
-ones miss on old and rare protocols (Aave V2, Bancor, Hedgey and the like).
+On 2026-12-18, the 90 besides the biggest (whose history alone takes an hour on a node that is not yours): **91%**
+($4.64M of $5.08M). 21 of the 44 wallets with $100 or more are at 90% or better; the small ones miss on old and
+rare protocols (Bancor, Hedgey, Metric, Fluid and the like). Four wallets picked from recent blocks: 100%.
 
 Zerion is not the truth. It keeps a rebalancer's closed pool positions for weeks: $5.9M of its rows on these
 wallets are gone on the chain (the NFT burned or empty, the gauge holding nothing, the Morpho deposit taken out, the Aave balance since changed).

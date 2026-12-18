@@ -137,7 +137,7 @@ for (const w of wallets) {
   // what the general search (src/probe.ts) found, for a person to look at: it is the reader most able to be wrong
   for (const p of o.positions) if (p.id.startsWith("probe") ||(p.id.startsWith("held:") && p.parts.some(x => x.type === "loan"))) console.log(`PROBE ${w.address} ${p.id} $${p.usd.toFixed(0)} ${p.name} | ${p.parts.map(x => `${x.amount.toPrecision(6)} ${x.symbol}`).join(" ")}`);
   const pidOf = (p: { chainId: number; id: string }) => `${p.chainId}:${p.id.replace(/@.*$/, "").split(":").pop()}`;
-  const parts = o.positions.flatMap(p => p.parts.map(x => ({ pid: pidOf(p), usd: Math.abs(x.usd), chain: p.chainId, token: x.token.toLowerCase(), sym: sym(x.symbol), amount: x.amount, receipts: p.receipts, used: false })));
+  const parts = o.positions.flatMap(p => p.parts.map(x => ({ pid: pidOf(p), usd: Math.abs(x.usd), chain: p.chainId, token: x.token.toLowerCase(), sym: sym(x.symbol), amount: x.amount, receipts: p.receipts, multi: p.parts.length > 1, used: false })));
   const rows = (zj.data ?? [])
     .map((x: any) => {
       const at = x.attributes ?? {}, chainName = x.relationships?.chain?.data?.id;
@@ -155,6 +155,9 @@ for (const w of wallets) {
     // and Zerion's reading can be days old)
     let hit = parts.find(p => !p.used && same(p) && Math.abs(p.amount - r.amount) <= 0.02 * Math.max(p.amount, r.amount));
     if (!hit && num) hit = parts.find(p => !p.used && p.pid === `${r.chain}:${num}`);
+    // or one coin of a pool share, within 10%: the mix moves with trades (nick.eth's ETH/stETH stake, read by Zerion
+    // the day before: 5% more ETH, 3% less stETH, the same dollars)
+    if (!hit) hit = parts.find(p => !p.used && p.multi && same(p) && Math.abs(p.amount - r.amount) <= 0.1 * Math.max(p.amount, r.amount));
     if (hit) hit.used = true;
     else {
       const g = await gone(getAddress(w.address), r, ours);

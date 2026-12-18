@@ -18,8 +18,7 @@ import { explode } from "./unwrap.ts";
  *                                   in anyone's name), or an event naming it came in the wallet's own transaction,
  *                                   or the coin is one the wallet has sent out, a third of this much at least
  *   the coin is known               the contract names it (stakingToken(), token()…), or it is what the wallet sent
- *   the number is believable        the contract holds at least that much of the coin, or the wallet sent it at
- *                                   least a third of it
+ *   the number is believable        the contract holds at least that much of the coin
  * No coin at all, the wallet's own transaction, and the contract holds that much ETH: it is ETH.
  * A contract that is itself a priced token the wallet holds is left to the wallet's token list.
  */
@@ -235,9 +234,10 @@ async function asked(c: ChainCfg, wallet: A): Promise<Found[]> {
     let coin: A | undefined;
     if (coins.length) {
       const there = await many(c, coins.map(address => ({ address, abi: erc, functionName: "balanceOf", args: [x] })));
-      // a wallet that is itself a contract sends no transactions of its own to go by: then the coin must be one it
-      // has parted with, a third of this much at least, to anyone
-      coin = coins.find((t, k) => (chose && typeof there[k] === "bigint" && (there[k] as bigint) >= hit.n) || (paid.find(p => p.token === t)?.sum ?? 0n) * 3n >= hit.n || (t === says?.toLowerCase() && sentOf(h, t) * 3n >= hit.n));
+      // the contract must hold the coin, always: one wallet put 1,000 USDC into a contract whose owner then took it
+      // all, and the contract still says 1,000. A wallet that is itself a contract sends no transactions of its own:
+      // there, having parted with a third of this much of the coin, to anyone, shows it chose the place.
+      coin = coins.find((t, k) => typeof there[k] === "bigint" && (there[k] as bigint) >= hit.n && (chose || (t === says?.toLowerCase() && sentOf(h, t) * 3n >= hit.n)));
     } else if ((await own(x)) && hit.n >= 10n ** 15n && (await c.wild.getBalance({ address: x })) >= hit.n) coin = c.wrapped;
     if (!coin) continue;
     const inside = await explode(c, coin, hit.n, 1);
